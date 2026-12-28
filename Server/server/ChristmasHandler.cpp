@@ -33,21 +33,11 @@ BOOL CChristmasHandler::OnSpawnMonsterEvent( struct CharacterData * psCharacterD
 {
 	if ( GAME_SERVER && EVENT_CHRISTMAS )
 	{
-		if (pcMap->pcBaseMap->iMapID == MAPID_GardenOfFreedom ||
-			pcMap->pcBaseMap->iMapID == MAPID_BambooForest ||
-			pcMap->pcBaseMap->iMapID == MAPID_RoadToTheWind ||
-			pcMap->pcBaseMap->iMapID == MAPID_ValleyOfTranquility)
-		{
-			//don't spawn in these maps. let player level  < 10 just enjoy their
-			// first game experience without getting killed by santas
-			return FALSE;
-		}
-
-		const int chance = 1; // 1 in 100 monsters
+		const int chance = 1; // ~12.5% chance on outdoor monster spawns
 
 		if (pcMap->pcBaseMap->iLevel < 40)
 		{
-			if (Dice::RandomI(0, 79) < chance)
+			if (Dice::RandomI(0, 7) < chance)
 			{
 				CharacterData* psChar = UNITSERVER->GetCharacterDataByName("Santa Goblin");
 				if (psChar)
@@ -60,7 +50,7 @@ BOOL CChristmasHandler::OnSpawnMonsterEvent( struct CharacterData * psCharacterD
 		}
 		else if (pcMap->pcBaseMap->iLevel >= 40 && pcMap->pcBaseMap->iLevel < 70)
 		{
-			if (Dice::RandomI(0, 69) < chance)
+			if (Dice::RandomI(0, 7) < chance)
 			{
 				CharacterData* psChar = UNITSERVER->GetCharacterDataByName("Santa Mighty Goblin");
 				if (psChar)
@@ -73,7 +63,7 @@ BOOL CChristmasHandler::OnSpawnMonsterEvent( struct CharacterData * psCharacterD
 		}
 		else if (pcMap->pcBaseMap->iLevel >= 70 && pcMap->pcBaseMap->iLevel <= 120)
 		{
-			if (Dice::RandomI(0, 59) < chance)
+			if (Dice::RandomI(0, 7) < chance)
 			{
 				CharacterData* psChar = UNITSERVER->GetCharacterDataByName("Santa Super Goblin");
 				if (psChar)

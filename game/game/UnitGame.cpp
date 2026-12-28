@@ -2253,6 +2253,12 @@ void UnitGame::HandlePacketUnitStatus( UnitData * pcUnitData, Packet * psPacket 
 
 			pcUnitData->sCharacterData.sMapID   = psPacketPlayData->sMapID;
 
+			if ( psPacketPlayData->bEventInfo[1] == 0xB7 )
+			{
+				pcUnitData->sCharacterData.iType = CHARACTERTYPE_Player;
+				pcUnitData->PkMode_CharState = CHARACTERTYPE_Player;
+			}
+
 			if ( pcUnitData->IsPlayer() )
 			{
 				pcUnitData->sCharacterData.iAttackSpeed = psPacketPlayData->saSpeed[0];
@@ -2315,13 +2321,62 @@ void UnitGame::HandlePacketUnitStatus( UnitData * pcUnitData, Packet * psPacket 
 			break;
 	}
 
-	//JLM - Rendering Experiment
-	//pcUnitData->dwLastActiveTime = TICKCOUNT;
-	//if (pcUnitData->sPosition.WithinXZDistance(&UNITDATA->sPosition, DISTANCE_XY_8))
-	//{
-		//Old...
+	// AI Bot PlayData packets carry bEventInfo[1] == 0xB7 and a trailing PlayBufferData.
+	// Push directly into saPlayBuff with 2-frame midpoint interpolation so 0x00434AF0 / MakePlayBuffFromRecvData
+	// never drops len==1 buffers or overwrites our 0xFFFF0051 sentinel with 0xFFFF0050.
+	if ( psPacket->iHeader == PKTHDR_PlayDataChar &&
+		 psPacketPlayData->bEventInfo[1] == 0xB7 &&
+		 psPacket->iLength >= (int)(sizeof( PacketPlayData ) + sizeof( PlayBufferData )) )
+	{
+		pcUnitData->bActive = TRUE;
+		pcUnitData->sCharacterData.iType = CHARACTERTYPE_Player;
+		pcUnitData->PkMode_CharState = CHARACTERTYPE_Player;
+		pcUnitData->sCharacterData.sHP.sCur = psPacketPlayData->sHp[0];
+		pcUnitData->sCharacterData.sHP.sMax = psPacketPlayData->sHp[1];
+
+		PlayBufferData * psBotBuffData = (PlayBufferData *)(psPacketPlayData + 1);
+		PlayBuffer * psSrc = &psBotBuffData->sPlayBuff;
+
+		if ( (pcUnitData->iPlayBuffPosiEnd - pcUnitData->iPlayBuffCnt) > 4 )
+			pcUnitData->iPlayBuffCnt = pcUnitData->iPlayBuffPosiEnd - 1;
+
+		auto PushBotFrame = [&]( int iFX, int iFY, int iFZ )
+		{
+			UINT uPos = pcUnitData->iPlayBuffPosiEnd & PLAYBUFF_MASK;
+			PlayBuff & dst = pcUnitData->saPlayBuff[uPos];
+			dst.sPosition.iX = iFX;
+			dst.sPosition.iY = iFY;
+			dst.sPosition.iZ = iFZ;
+			dst.iFrame = (int)psSrc->dwFrame;
+			dst.saAngle[0] = psSrc->saAngle[0];
+			dst.saAngle[1] = psSrc->saAngle[1] & PTANGLE_Mask;
+			dst.saAngle[2] = psSrc->saAngle[2];
+			dst.saAngle[3] = psSrc->saAngle[3];
+			dst.saEquippedItems[0] = psSrc->sStickItems[0];
+			dst.saEquippedItems[1] = psSrc->sStickItems[1];
+			dst.saEquippedItems[2] = psSrc->sStickItems[2];
+			dst.saEquippedItems[3] = psSrc->sStickItems[3];
+			dst.lTargetID = (ID)psSrc->dwTargetSerial;
+			pcUnitData->iPlayBuffPosiEnd++;
+		};
+
+		if ( pcUnitData->iPlayBuffPosiEnd > 0 )
+		{
+			PlayBuff & prev = pcUnitData->saPlayBuff[(pcUnitData->iPlayBuffPosiEnd - 1) & PLAYBUFF_MASK];
+			int dx = psSrc->iX - prev.sPosition.iX;
+			int dz = psSrc->iZ - prev.sPosition.iZ;
+			int manhattan = abs( dx ) + abs( dz );
+			if ( manhattan > 16 && manhattan < 25000 )
+			{
+				PushBotFrame( (prev.sPosition.iX + psSrc->iX) / 2, (prev.sPosition.iY + psSrc->iY) / 2, (prev.sPosition.iZ + psSrc->iZ) / 2 );
+			}
+		}
+		PushBotFrame( psSrc->iX, psSrc->iY, psSrc->iZ );
+	}
+	else
+	{
 		CALLT_WITH_ARG1(0x00434AF0, (DWORD)pcUnitData, (DWORD)psPacket);
-	//}
+	}
 
 
 

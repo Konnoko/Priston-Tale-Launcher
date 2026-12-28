@@ -834,6 +834,7 @@ void Server::Tick( ETickType iTickType )
 			if ( GAME_SERVER )
 			{
 				ROLLDICEHANDLER->Tick ();
+				ProcessLauncherCommands();
 			}
 		}
 		break;
@@ -1251,4 +1252,219 @@ void Server::PHServerList( SocketData * pcSocketData, int iTicket )
 	sPacketServerList.sHeader.dwTime = READDWORD( 0x07AC9D6C );
 
 	pcSocketData->SendPacket( &sPacketServerList );
+}
+
+void Server::ProcessLauncherCommands()
+{
+	// 1. Keep a tiny snapshot of connected players in online_players.txt
+	//    Always write "# ready" on first tick so the launcher knows this server.dll supports live commands.
+	static bool s_WroteInitialReady = false;
+	static std::string s_LastPlayersSnapshot;
+
+	std::string snapshot = "# ready\n";
+	for ( UINT i = 0; i < USERSERVER->uUsersInGame; i++ )
+	{
+		User * pcUser = USERSERVER->pcaUserInGame[i];
+		if ( !pcUser || !pcUser->pcUserData )
+			continue;
+		UserData * ud = pcUser->pcUserData;
+		if ( ud->sCharacterData.szName[0] == 0 )
+			continue;
+		char line[128] = { 0 };
+		STRINGFORMAT( line, "%s|%d|%d\n",
+			ud->sCharacterData.szName,
+			ud->iMapID,
+			ud->sCharacterData.iLevel );
+		snapshot += line;
+	}
+	if ( !s_WroteInitialReady || snapshot != s_LastPlayersSnapshot )
+	{
+		s_WroteInitialReady = true;
+		s_LastPlayersSnapshot = snapshot;
+		FILE * fpOut = NULL;
+		if ( fopen_s( &fpOut, "online_players.txt", "wb" ) == 0 && fpOut )
+		{
+			fwrite( snapshot.data(), 1, snapshot.size(), fpOut );
+			fclose( fpOut );
+		}
+	}
+
+	// 2. Process any queued command written by the launcher
+	FILE * fpIn = NULL;
+	if ( fopen_s( &fpIn, "launcher_cmd.txt", "rb" ) != 0 || !fpIn )
+		return;
+
+	std::string content;
+	char buf[1024];
+	size_t nread = 0;
+	while ( ( nread = fread( buf, 1, sizeof( buf ), fpIn ) ) > 0 )
+		content.append( buf, nread );
+	fclose( fpIn );
+	DeleteFileA( "launcher_cmd.txt" );
+
+	auto trimStr = []( std::string s ) -> std::string
+	{
+		while ( !s.empty() && ( s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n' ) )
+			s.erase( s.begin() );
+		while ( !s.empty() && ( s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n' ) )
+			s.pop_back();
+		return s;
+	};
+
+	auto findMonsterCaseInsensitive = []( const char * pszName ) -> CharacterData *
+	{
+		if ( CharacterData * exact = UNITSERVER->GetCharacterDataByName( pszName ) )
+			return exact;
+		CharacterData * psCharInfo = *(CharacterData**)0x07AB3050;
+		if ( psCharInfo && UNITINFODATA )
+		{
+			for ( UINT i = 0; i < UNITINFODATA->GetTotalUnitEnemy(); i++ )
+			{
+				if ( STRINGCOMPAREI( psCharInfo[i].szName, pszName ) )
+					return &psCharInfo[i];
+			}
+		}
+		return NULL;
+	};
+
+	size_t start = 0;
+	while ( start < content.size() )
+	{
+		size_t nl = content.find( '\n', start );
+		std::string line = ( nl == std::string::npos ) ? content.substr( start ) : content.substr( start, nl - start );
+		start = ( nl == std::string::npos ) ? content.size() : ( nl + 1 );
+		line = trimStr( line );
+		if ( line.empty() )
+			continue;
+
+		std::vector<std::string> parts;
+		size_t pStart = 0;
+		while ( true )
+		{
+			size_t sep = line.find( '|', pStart );
+			if ( sep == std::string::npos )
+			{
+				parts.push_back( trimStr( line.substr( pStart ) ) );
+				break;
+			}
+			parts.push_back( trimStr( line.substr( pStart, sep - pStart ) ) );
+			pStart = sep + 1;
+		}
+		if ( parts.empty() )
+			continue;
+
+		const std::string & cmd = parts[0];
+
+		if ( _stricmp( cmd.c_str(), "SPAWN_BOSSES" ) == 0 )
+		{
+			BOSS_TIME = GetServerTime()->wMinute - 1;
+			if ( BOSS_TIME < 0 )
+				BOSS_TIME = 0;
+
+			MAPSERVER->UpdateUsersBossTime();
+			GSERVER->SqlUpdateOrInsertMetadata( "boss.time.second", BOSS_TIME );
+
+			int bossMaps = 0;
+			for ( int i = 0; i < NUM_MAPS; i++ )
+			{
+				Map * pcMap = MAPSDATA + i;
+				if ( pcMap && pcMap->sSpawnSetting.iTotalBosses > 0 )
+				{
+					MAPSERVER->SpawnMonsterBoss( pcMap, pcMap->sSpawnSetting.saBoss );
+					bossMaps++;
+				}
+			}
+			CHATSERVER->SendChatAll( CHATCOLOR_Global, "Event> World Bosses have spawned!" );
+			INFO( "Launcher> Bosses spawned across %d maps (BOSS_TIME=%d)", bossMaps, BOSS_TIME );
+		}
+		else if ( _stricmp( cmd.c_str(), "SPAWN_MOB" ) == 0 && parts.size() >= 2 )
+		{
+			std::string mobName = parts[1];
+			int count = ( parts.size() >= 3 ) ? atoi( parts[2].c_str() ) : 1;
+			if ( count < 1 ) count = 1;
+			if ( count > 20 ) count = 20;
+			std::string target = ( parts.size() >= 4 && !parts[3].empty() ) ? parts[3] : "*";
+
+			CharacterData * psChar = findMonsterCaseInsensitive( mobName.c_str() );
+			if ( !psChar )
+			{
+				WARN( "Launcher> Monster '%s' not found in MonsterList", mobName.c_str() );
+				continue;
+			}
+
+			int playersHit = 0;
+			int totalSpawned = 0;
+			for ( UINT i = 0; i < USERSERVER->uUsersInGame; i++ )
+			{
+				User * pcUser = USERSERVER->pcaUserInGame[i];
+				if ( !pcUser || !pcUser->pcUserData )
+					continue;
+				UserData * ud = pcUser->pcUserData;
+				if ( ud->sCharacterData.szName[0] == 0 )
+					continue;
+				if ( target != "*" && !STRINGCOMPAREI( ud->sCharacterData.szName, target.c_str() ) )
+					continue;
+
+				playersHit++;
+				int spawnedHere = 0;
+				for ( int k = 0; k < count; k++ )
+				{
+					int ox = Dice::RandomI( -256 * 8, 256 * 8 );
+					int oz = Dice::RandomI( -256 * 8, 256 * 8 );
+					UnitData * pcUnit = UNITSERVER->CreateUnitEnemy(
+						psChar->szName,
+						ud->sPosition.iX + ox,
+						ud->sPosition.iY,
+						ud->sPosition.iZ + oz );
+					if ( pcUnit )
+					{
+						spawnedHere++;
+						totalSpawned++;
+					}
+				}
+				if ( spawnedHere > 0 )
+				{
+					CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Global, "Event> Spawned %d x %s nearby!", spawnedHere, psChar->szName );
+				}
+			}
+			INFO( "Launcher> Spawned %d x '%s' near %d online player(s)", totalSpawned, psChar->szName, playersHit );
+		}
+		else if ( _stricmp( cmd.c_str(), "SET_EVENT" ) == 0 && parts.size() >= 3 )
+		{
+			const std::string & k = parts[1];
+			int val = atoi( parts[2].c_str() );
+			BOOL bVal = ( val != 0 ) ? TRUE : FALSE;
+
+			if ( _stricmp( k.c_str(), "RateExp" ) == 0 )
+				RATE_EXP = ( val < 1 ) ? 1 : val;
+			else if ( _stricmp( k.c_str(), "EventExp" ) == 0 )
+				EVENT_EXP = ( val < 0 ) ? 0 : val;
+			else if ( _stricmp( k.c_str(), "Christmas" ) == 0 )
+			{
+				EVENT_CHRISTMAS = bVal;
+				if ( bVal ) EVENT_EASTER = FALSE;
+			}
+			else if ( _stricmp( k.c_str(), "Halloween" ) == 0 )
+				EVENT_HALLOWEEN = bVal;
+			else if ( _stricmp( k.c_str(), "Easter" ) == 0 )
+			{
+				EVENT_EASTER = bVal;
+				if ( bVal ) { EVENT_CHRISTMAS = FALSE; EVENT_STARWARS = FALSE; EVENT_BEE = FALSE; }
+			}
+			else if ( _stricmp( k.c_str(), "StarWars" ) == 0 )
+				EVENT_STARWARS = bVal;
+			else if ( _stricmp( k.c_str(), "Bee" ) == 0 )
+				EVENT_BEE = bVal;
+			else if ( _stricmp( k.c_str(), "AgingFree" ) == 0 )
+				EVENT_AGINGFREE = bVal;
+			else if ( _stricmp( k.c_str(), "EventGirlFree" ) == 0 )
+				EVENT_FREEEVENTGIRL = bVal;
+			else if ( _stricmp( k.c_str(), "MonsterDamageReduce" ) == 0 )
+			{
+				EVENT_REDUCE_DAMAGEMON = bVal;
+				EVENT_REDUCE_DAMAGEMON_LIVE = bVal;
+			}
+			INFO( "Launcher> Live setting applied: %s = %d", k.c_str(), val );
+		}
+	}
 }

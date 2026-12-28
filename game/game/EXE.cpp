@@ -3151,6 +3151,7 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 	// Track active AI bots so brief gaps between 33ms server packets never snap them back to Idle
 	static std::unordered_map<DWORD, DWORD> s_mapBotAnimTime;
 	static std::unordered_map<DWORD, EAnimationType> s_mapBotAnimState;
+	static std::unordered_map<DWORD, short> s_mapBotAttackSeq;
 
 	//bIsMonster is a NPC monster or other player
 	BOOL bIsAMonster = pcUnitData->PkMode_CharState == CHARACTERTYPE_Monster || pcUnitData->sCharacterData.iType == CHARACTERTYPE_Monster;
@@ -3206,7 +3207,27 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 			pcUnitData->Animate(ANIMATIONTYPE_Idle);
 		}
 
-		pcUnitData->iFrame += 80;
+		if ( bKeepBotAnim )
+		{
+			if ( (pcUnitData->GetAnimation() == ANIMATIONTYPE_Walking) || (pcUnitData->GetAnimation() == ANIMATIONTYPE_Running) )
+			{
+				int iMovementSpeed = (((pcUnitData->sCharacterData.iMovementSpeed * 5) + 145) << 1);
+				iMovementSpeed = (iMovementSpeed * 80) / 300;
+				pcUnitData->iFrame += iMovementSpeed - 8;
+			}
+			else if ( (pcUnitData->GetAnimation() == ANIMATIONTYPE_Attack) || (pcUnitData->GetAnimation() == ANIMATIONTYPE_Skill) )
+			{
+				pcUnitData->iFrame += SKILLMANAGERHANDLER->GetAttackFrameSpeed( pcUnitData->sCharacterData.iAttackSpeed );
+			}
+			else
+			{
+				pcUnitData->iFrame += 80;
+			}
+		}
+		else
+		{
+			pcUnitData->iFrame += 80;
+		}
 
 		int iCompareFrame = pcUnitData->iFrame / 160;
 
@@ -3222,9 +3243,10 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 				pcUnitData->iFrame = pcUnitData->psModelAnimation->iEndFrame * 160;
 			}
 
-			//If current animation is attack or skill, set to idle
-			if ((pcUnitData->GetAnimation() == ANIMATIONTYPE_Attack) ||
-				(pcUnitData->GetAnimation() == ANIMATIONTYPE_Skill))
+			//If current animation is attack or skill, set to idle (unless actively held by AI bot swing window)
+			if (!bKeepBotAnim &&
+				((pcUnitData->GetAnimation() == ANIMATIONTYPE_Attack) ||
+				 (pcUnitData->GetAnimation() == ANIMATIONTYPE_Skill)))
 			{
 				pcUnitData->Animate(ANIMATIONTYPE_Idle);
 			}
@@ -3246,18 +3268,65 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 		pcUnitData->iAction   = psPlayBuff->saAngle[3];
 
 		// AI Bot direct animation sync (unique sentinel 0xFFFF0051 never sent by real players)
+		bool bIsBotFrame = false;
 		if ( bIsAPlayer && (psPlayBuff->iFrame == (int)0xFFFF0051) &&
 			(psPlayBuff->saAngle[3] == ANIMATIONTYPE_Idle ||
 			 psPlayBuff->saAngle[3] == ANIMATIONTYPE_Walking ||
 			 psPlayBuff->saAngle[3] == ANIMATIONTYPE_Running ||
 			 psPlayBuff->saAngle[3] == ANIMATIONTYPE_Attack) )
 		{
+			bIsBotFrame = true;
+
+			// Sync equipped weapons & body BEFORE Animate() so animations use the weapon's stance
+			bool bEquipChanged = false;
+			if ( psPlayBuff->saEquippedItems[smPLAYBUFF_ITEM_LEFT] != pcUnitData->saEquippedItems[smPLAYBUFF_ITEM_LEFT] )
+			{
+				if ( psPlayBuff->saEquippedItems[smPLAYBUFF_ITEM_LEFT] >= 0 )
+				{
+					if ( auto psItem = ITEMHANDLER->FindItemTable( psPlayBuff->saEquippedItems[smPLAYBUFF_ITEM_LEFT] ) )
+						ITEMHANDLER->EquipItem( pcUnitData, psItem->sBaseItemID.ToItemID(), 2 );
+					pcUnitData->sLeftHandTool.iBlinkSpeed = 0;
+					pcUnitData->sLeftHandTool.bStarEffect = FALSE;
+				}
+				else
+					ITEMHANDLER->EquipItem( pcUnitData, ITEMID_None, 2 );
+				pcUnitData->saEquippedItems[smPLAYBUFF_ITEM_LEFT] = psPlayBuff->saEquippedItems[smPLAYBUFF_ITEM_LEFT];
+				bEquipChanged = true;
+			}
+			if ( psPlayBuff->saEquippedItems[smPLAYBUFF_ITEM_RIGHT] != pcUnitData->saEquippedItems[smPLAYBUFF_ITEM_RIGHT] )
+			{
+				if ( psPlayBuff->saEquippedItems[smPLAYBUFF_ITEM_RIGHT] >= 0 )
+				{
+					if ( auto psItem = ITEMHANDLER->FindItemTable( psPlayBuff->saEquippedItems[smPLAYBUFF_ITEM_RIGHT] ) )
+						ITEMHANDLER->EquipItem( pcUnitData, psItem->sBaseItemID.ToItemID(), 1 );
+					pcUnitData->sRightHandTool.iBlinkSpeed = 0;
+					pcUnitData->sRightHandTool.bStarEffect = FALSE;
+				}
+				else
+					ITEMHANDLER->EquipItem( pcUnitData, ITEMID_None, 1 );
+				pcUnitData->saEquippedItems[smPLAYBUFF_ITEM_RIGHT] = psPlayBuff->saEquippedItems[smPLAYBUFF_ITEM_RIGHT];
+				bEquipChanged = true;
+			}
+			if ( psPlayBuff->saEquippedItems[0] != pcUnitData->saEquippedItems[0] )
+			{
+				ITEMHANDLER->EquipBody( pcUnitData, psPlayBuff->saEquippedItems[0] );
+				pcUnitData->saEquippedItems[0] = psPlayBuff->saEquippedItems[0];
+				bEquipChanged = true;
+			}
+
 			EAnimationType eDesired = (EAnimationType)psPlayBuff->saAngle[3];
+			bool bNewAttackSwing = (eDesired == ANIMATIONTYPE_Attack && s_mapBotAttackSeq[pcUnitData->iID] != psPlayBuff->saAngle[2]);
+			if ( bNewAttackSwing )
+				s_mapBotAttackSeq[pcUnitData->iID] = psPlayBuff->saAngle[2];
+
 			s_mapBotAnimTime[pcUnitData->iID] = TICKCOUNT;
 			s_mapBotAnimState[pcUnitData->iID] = eDesired;
 			pcUnitData->iAction = iOldAction;
-			if ( pcUnitData->GetAnimation() != eDesired )
-				pcUnitData->Animate( eDesired );
+			if ( pcUnitData->GetAnimation() != eDesired || bEquipChanged || bNewAttackSwing )
+			{
+				if ( !pcUnitData->Animate( eDesired ) && eDesired == ANIMATIONTYPE_Running )
+					pcUnitData->Animate( ANIMATIONTYPE_Walking );
+			}
 		}
 		else if (pcUnitData->iAction == 0)
 		{
@@ -3296,6 +3365,22 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 		}
 
 		pcUnitData->sPosition = psPlayBuff->sPosition;
+		if ( bIsBotFrame )
+		{
+			int iGroundY = (-32767);
+			if ( STAGE1 )
+				iGroundY = STAGE1->GetHighestPoint( pcUnitData->sPosition.iX, pcUnitData->sPosition.iY + (32 << 8), pcUnitData->sPosition.iZ, 0x2000 );
+			if ( (iGroundY == (-32767)) && STAGE2 )
+				iGroundY = STAGE2->GetHighestPoint( pcUnitData->sPosition.iX, pcUnitData->sPosition.iY + (32 << 8), pcUnitData->sPosition.iZ, 0x2000 );
+			if ( iGroundY == (-32767) )
+			{
+				Stage * pcStage = STAGE2 != NULL ? STAGE2 : STAGE1;
+				if ( pcStage )
+					iGroundY = pcStage->GetHighestPoint( pcUnitData->sPosition.iX, pcUnitData->sPosition.iZ );
+			}
+			if ( iGroundY != (-32767) )
+				pcUnitData->sPosition.iY = iGroundY;
+		}
 		pcUnitData->iFloorHeight = pcUnitData->sPosition.iY;
 
 		//move sequence has a target
@@ -4025,7 +4110,8 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 			{
 				if ( psPlayBuff->saEquippedItems[smPLAYBUFF_ITEM_LEFT] >= 0 )
 				{
-					ITEMHANDLER->EquipItem( pcUnitData, ITEMHANDLER->FindItemTable( psPlayBuff->saEquippedItems[1] )->sBaseItemID.ToItemID(), 2 );
+					if ( auto psItem = ITEMHANDLER->FindItemTable( psPlayBuff->saEquippedItems[1] ) )
+						ITEMHANDLER->EquipItem( pcUnitData, psItem->sBaseItemID.ToItemID(), 2 );
 					pcUnitData->sLeftHandTool.iBlinkSpeed = 0;
 					pcUnitData->sLeftHandTool.bStarEffect = FALSE;
 				}
@@ -4040,7 +4126,8 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 			{
 				if ( psPlayBuff->saEquippedItems[smPLAYBUFF_ITEM_RIGHT] >= 0 )
 				{
-					ITEMHANDLER->EquipItem( pcUnitData, ITEMHANDLER->FindItemTable( psPlayBuff->saEquippedItems[2] )->sBaseItemID.ToItemID(), 1 );
+					if ( auto psItem = ITEMHANDLER->FindItemTable( psPlayBuff->saEquippedItems[2] ) )
+						ITEMHANDLER->EquipItem( pcUnitData, psItem->sBaseItemID.ToItemID(), 1 );
 					pcUnitData->sRightHandTool.iBlinkSpeed = 0;
 					pcUnitData->sRightHandTool.bStarEffect = FALSE;
 				}

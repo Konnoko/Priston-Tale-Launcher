@@ -68,6 +68,7 @@ struct SBotServer
 	BOOL										bMoving;
 	BOOL										bRunning;
 	BOOL										bAttacking;
+	short										sAttackSeq;
 	BOOL										bAutoAI;
 	BOOL										bAutoSpawned;
 	DWORD										dwNextMoveTime;
@@ -134,6 +135,8 @@ private:
 	void										UpdateLeavingAI( SBotServer * psBotData, DWORD dwNow );
 
 	void										UpdateCompanionAI( SBotServer * psBotData, DWORD dwNow );
+
+	void										SnapBotToGround( SBotServer * psBotData );
 
 	void										SendBotStatusToNearby( SBotServer * psBotData );
 

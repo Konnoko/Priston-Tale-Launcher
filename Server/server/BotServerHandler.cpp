@@ -345,6 +345,7 @@ void CBotServerHandler::UpdateRoamAI( SBotServer * psBotData, DWORD dwNow )
 			psBotData->iZ += (int)(iDeltaZ * dScale);
 			psBotData->sAngleY = ComputePTAngle( iDeltaX, iDeltaZ );
 		}
+		SnapBotToGround( psBotData );
 	}
 
 	if ( dwNow >= psBotData->dwNextChatTime )
@@ -403,7 +404,7 @@ void CBotServerHandler::UpdateHunterAI( SBotServer * psBotData, DWORD dwNow )
 			if ( pcUnit && pcUnit->pcUnitData && pcUnit->pcUnitData->iID == psBotData->dwTargetMonsterID )
 			{
 				UnitData * pcMon = pcUnit->pcUnitData;
-				if ( pcMon->bActive && pcMon->sCharacterData.sHP.sCur > 0 && !pcMon->IsDead() )
+				if ( pcMon->bActive && pcMon->GetCurrentHealth() > 0 && !pcMon->IsDead() )
 				{
 					pcTarget = pcMon;
 				}
@@ -441,6 +442,7 @@ void CBotServerHandler::UpdateHunterAI( SBotServer * psBotData, DWORD dwNow )
 		psBotData->iX += (int)(iDeltaX * dScale);
 		psBotData->iZ += (int)(iDeltaZ * dScale);
 		psBotData->iY = pcTarget->sPosition.iY;
+		SnapBotToGround( psBotData );
 		psBotData->bMoving = TRUE;
 		psBotData->bRunning = TRUE;
 	}
@@ -449,54 +451,56 @@ void CBotServerHandler::UpdateHunterAI( SBotServer * psBotData, DWORD dwNow )
 		psBotData->bMoving = FALSE;
 		psBotData->bRunning = FALSE;
 		psBotData->iY = pcTarget->sPosition.iY;
+		SnapBotToGround( psBotData );
 
 		if ( dwNow >= psBotData->dwNextAttackTime )
 		{
 			psBotData->dwNextAttackTime = dwNow + 1200 + (rand() % 350);
 			psBotData->dwAttackAnimUntil = dwNow + 650;
 			psBotData->bAttacking = TRUE;
+			psBotData->sAttackSeq++;
 
 			int iMin = psBotData->sCharInfo.iMinDamage;
 			int iMax = psBotData->sCharInfo.iMaxDamage;
 			int iDmg = iMin + (iMax > iMin ? (rand() % (iMax - iMin + 1)) : 0);
+			if ( iDmg < 1 ) iDmg = 1;
 
 			// Turn the monster toward the bot and interrupt player focus so combat feels interactive
 			pcTarget->sAngle.iY = ComputePTAngle( psBotData->iX - pcTarget->sPosition.iX, psBotData->iZ - pcTarget->sPosition.iZ );
 			pcTarget->pcTarget = NULL;
 
-			int iNewHP = (int)pcTarget->sCharacterData.sHP.sCur - iDmg;
-			if ( iNewHP <= 0 )
+			// Assign a nearby player UserData so CheckHealthStatusAfterDamageReceived / HandleKill handles real death, drops, XP, and damage numbers
+			UserData * pcCredit = NULL;
+			if ( psBotData->dwOwnerID )
+				pcCredit = USERSERVER->GetUserdata( psBotData->dwOwnerID );
+			if ( !pcCredit || !pcCredit->iID || pcCredit->iMapID != psBotData->iMapID )
 			{
-				pcTarget->sCharacterData.sHP.sCur = 0;
-
-				// Assign a real killer UserData so unitserver.cpp runs HandleKill (real death, drops, and XP)
-				UserData * pcKiller = NULL;
-				if ( psBotData->dwOwnerID )
+				pcCredit = NULL;
+				double dBest = 250000.0;
+				for ( int j = 0; j < PLAYERS_MAX; j++ )
 				{
-					pcKiller = USERSERVER->GetUserdata( psBotData->dwOwnerID );
-				}
-				if ( !pcKiller )
-				{
-					double dBest = 250000.0;
-					for ( int j = 0; j < PLAYERS_MAX; j++ )
+					User * pcU = USERDATATOUSER( &USERSDATA[j] );
+					if ( pcU && pcU->pcUserData && pcU->pcUserData->iID && pcU->IsValidAndInGame() && pcU->pcUserData->iMapID == psBotData->iMapID )
 					{
-						User * pcU = USERDATATOUSER( &USERSDATA[j] );
-						if ( pcU && pcU->pcUserData && pcU->pcUserData->iID && pcU->IsValidAndInGame() && pcU->pcUserData->iMapID == psBotData->iMapID )
+						int iDX = pcU->pcUserData->sPosition.iX - psBotData->iX;
+						int iDZ = pcU->pcUserData->sPosition.iZ - psBotData->iZ;
+						double dD = std::sqrt( (double)iDX * (double)iDX + (double)iDZ * (double)iDZ );
+						if ( dD < dBest )
 						{
-							int iDX = pcU->pcUserData->sPosition.iX - psBotData->iX;
-							int iDZ = pcU->pcUserData->sPosition.iZ - psBotData->iZ;
-							double dD = std::sqrt( (double)iDX * (double)iDX + (double)iDZ * (double)iDZ );
-							if ( dD < dBest )
-							{
-								dBest = dD;
-								pcKiller = pcU->pcUserData;
-							}
+							dBest = dD;
+							pcCredit = pcU->pcUserData;
 						}
 					}
 				}
-				if ( pcKiller )
-					pcTarget->pcKillerData = pcKiller;
+			}
 
+			// Monsters in PT-EU store real HP in Unit::sHPLong via TakeHealth() while keeping sCharacterData.sHP.sCur at MONSTER_HP_OVERRIDE (30000)
+			pcTarget->TakeHealth( iDmg );
+			MAPSERVER->SendUnitDamageInfoTextToNearbyPlayers( pcCredit, pcTarget, iDmg, FALSE, 0, EDamageTextType::Damage );
+
+			if ( pcTarget->GetCurrentHealth() <= 0 )
+			{
+				pcTarget->CheckHealthStatusAfterDamageReceived( pcCredit );
 				pcTarget->iFrameCounter = 130;
 				pcTarget->Animate( ANIMATIONTYPE_Die );
 				psBotData->dwTargetMonsterID = 0;
@@ -509,8 +513,8 @@ void CBotServerHandler::UpdateHunterAI( SBotServer * psBotData, DWORD dwNow )
 			}
 			else
 			{
-				pcTarget->sCharacterData.sHP.sCur = (short)iNewHP;
-				if ( pcTarget->GetAnimation() != ANIMATIONTYPE_Die )
+				pcTarget->sCharacterData.sHP.sCur = MONSTER_HP_OVERRIDE;
+				if ( pcTarget->GetAnimation() != ANIMATIONTYPE_Die && pcTarget->GetAnimation() != ANIMATIONTYPE_Flinch )
 					pcTarget->Animate( ANIMATIONTYPE_Flinch );
 			}
 		}
@@ -543,6 +547,7 @@ void CBotServerHandler::UpdateLeavingAI( SBotServer * psBotData, DWORD dwNow )
 		double dScale = (double)iStep / dDist;
 		psBotData->iX += (int)(iDeltaX * dScale);
 		psBotData->iZ += (int)(iDeltaZ * dScale);
+		SnapBotToGround( psBotData );
 		psBotData->sAngleY = ComputePTAngle( iDeltaX, iDeltaZ );
 		psBotData->bMoving = TRUE;
 		psBotData->bRunning = TRUE;
@@ -603,6 +608,7 @@ void CBotServerHandler::UpdateCompanionAI( SBotServer * psBotData, DWORD dwNow )
 		psBotData->iX += (int)(iDX * dScale);
 		psBotData->iZ += (int)(iDZ * dScale);
 		psBotData->iY = pcOwner->sPosition.iY;
+		SnapBotToGround( psBotData );
 		psBotData->sAngleY = ComputePTAngle( iDX, iDZ );
 		psBotData->bMoving = TRUE;
 		psBotData->bRunning = TRUE;
@@ -626,6 +632,7 @@ void CBotServerHandler::UpdateCompanionAI( SBotServer * psBotData, DWORD dwNow )
 		psBotData->iX += (int)(iDX * dScale);
 		psBotData->iZ += (int)(iDZ * dScale);
 		psBotData->iY = pcOwner->sPosition.iY;
+		SnapBotToGround( psBotData );
 		psBotData->sAngleY = ComputePTAngle( iDX, iDZ );
 		psBotData->bMoving = TRUE;
 		psBotData->bRunning = FALSE;
@@ -678,6 +685,23 @@ BOOL CBotServerHandler::LeaveBotTeam( User * pcUser, const char * pszCharName )
 	return TRUE;
 }
 
+void CBotServerHandler::SnapBotToGround( SBotServer * psBotData )
+{
+	if ( !psBotData || psBotData->iMapID < 0 || psBotData->iMapID >= NUM_MAPS || !MAPSDATA )
+		return;
+
+	Map * pcMap = MAPSDATA + psBotData->iMapID;
+	if ( !pcMap || !pcMap->pcStage )
+		return;
+
+	int iGroundY = pcMap->pcStage->GetHighestPoint( psBotData->iX, psBotData->iY + (32 << 8), psBotData->iZ, 0x2000 );
+	if ( iGroundY == (-32767) )
+		iGroundY = pcMap->pcStage->GetHighestPoint( psBotData->iX, psBotData->iZ );
+
+	if ( iGroundY != (-32767) )
+		psBotData->iY = iGroundY;
+}
+
 void CBotServerHandler::SendBotStatusToNearby( SBotServer * psBotData )
 {
 	PacketPlayDataGroupBot sPacketGroup;
@@ -687,15 +711,21 @@ void CBotServerHandler::SendBotStatusToNearby( SBotServer * psBotData )
 	sPacketGroup.iHeader = PKTHDR_UnitStatusContainer;
 	sPacketGroup.iPlayDataCount = 1;
 
-	sPacketGroup.sPlayData.iLength = sizeof( PacketPlayData );
+	sPacketGroup.sPlayData.iLength = sizeof( PacketPlayData ) + sizeof( PlayBufferData );
 	sPacketGroup.sPlayData.iHeader = PKTHDR_PlayData;
 	sPacketGroup.sPlayData.dwObjectID = psBotData->dwObjectID;
 	sPacketGroup.sPlayData.bEventInfo[0] = 100;
+	sPacketGroup.sPlayData.bEventInfo[1] = 0xB7; // AI Bot marker for UnitGame::HandlePacketUnitStatus
 	sPacketGroup.sPlayData.sMapID = (short)psBotData->iMapID;
 	sPacketGroup.sPlayData.sUnk = (short)psBotData->iMapID;
 	sPacketGroup.sPlayData.sHp[0] = psBotData->sCharInfo.sHP.sMax;
 	sPacketGroup.sPlayData.sHp[1] = psBotData->sCharInfo.sHP.sMax;
+	sPacketGroup.sPlayData.sHPLong.iMin = psBotData->sCharInfo.sHP.sMax;
+	sPacketGroup.sPlayData.sHPLong.iMax = psBotData->sCharInfo.sHP.sMax;
+	sPacketGroup.sPlayData.sMP = psBotData->sCharInfo.sMP;
+	sPacketGroup.sPlayData.sSP = psBotData->sCharInfo.sSP;
 	sPacketGroup.sPlayData.iLevel = psBotData->sCharInfo.iLevel;
+	sPacketGroup.sPlayData.saSpeed[0] = (short)psBotData->sCharInfo.iAttackSpeed;
 	sPacketGroup.sPlayData.saSpeed[1] = (short)psBotData->sCharInfo.iMovementSpeed;
 	sPacketGroup.sPlayData.sAngleY = psBotData->sAngleY;
 	sPacketGroup.sPlayData.iPlayBuffCount = 1;
@@ -704,7 +734,9 @@ void CBotServerHandler::SendBotStatusToNearby( SBotServer * psBotData )
 	sPacketGroup.sPlayBuffData.sPlayBuff.iX = psBotData->iX;
 	sPacketGroup.sPlayBuffData.sPlayBuff.iY = psBotData->iY;
 	sPacketGroup.sPlayBuffData.sPlayBuff.iZ = psBotData->iZ;
+	sPacketGroup.sPlayBuffData.sPlayBuff.saAngle[0] = 0;
 	sPacketGroup.sPlayBuffData.sPlayBuff.saAngle[1] = psBotData->sAngleY;
+	sPacketGroup.sPlayBuffData.sPlayBuff.saAngle[2] = psBotData->sAttackSeq;
 
 	if ( psBotData->bAttacking )
 		sPacketGroup.sPlayBuffData.sPlayBuff.saAngle[3] = (short)ANIMATIONTYPE_Attack;
@@ -718,6 +750,8 @@ void CBotServerHandler::SendBotStatusToNearby( SBotServer * psBotData )
 	sPacketGroup.sPlayBuffData.sPlayBuff.sStickItems[0] = (short)psBotData->iPositionItemHandB;
 	sPacketGroup.sPlayBuffData.sPlayBuff.sStickItems[1] = (short)psBotData->iPositionItemHandL;
 	sPacketGroup.sPlayBuffData.sPlayBuff.sStickItems[2] = (short)psBotData->iPositionItemHandR;
+	sPacketGroup.sPlayBuffData.sPlayBuff.sStickItems[3] = -1;
+	sPacketGroup.sPlayBuffData.sPlayBuff.dwTargetSerial = psBotData->bAttacking ? psBotData->dwTargetMonsterID : 0;
 
 	for ( int j = 0; j < PLAYERS_MAX; j++ )
 	{
@@ -813,6 +847,10 @@ BOOL CBotServerHandler::CreateBotPreset( const char * pszCharName, ECharacterCla
 	psBotData->iTargetY			= iY;
 	psBotData->iTargetZ			= iZ;
 	psBotData->iMapID			= iMapID;
+	SnapBotToGround( psBotData );
+	psBotData->iHomeY			= psBotData->iY;
+	psBotData->iPrevY			= psBotData->iY;
+	psBotData->iTargetY		= psBotData->iY;
 	psBotData->iRoamRadius		= iRoamRadius;
 	EquipStarterWeapon( psBotData, eClass );
 	psBotData->bMoving			= FALSE;
@@ -1053,7 +1091,7 @@ void CBotServerHandler::OnGetUnitInfo( User * pcUser, PacketSimple * psPacket )
 			sPacket.iY = psBotData->iY;
 			sPacket.iZ = psBotData->iZ;
 			sPacket.ay = psBotData->sAngleY;
-			CopyMemory( &sPacket.sCharInfo, &psBotData->sCharInfo, 352 );
+			CopyMemory( &sPacket.sCharInfo, &psBotData->sCharInfo, sizeof( CharacterData ) );
 			SENDPACKET( pcUser, &sPacket );
 			break;
 		}

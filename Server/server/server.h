@@ -180,6 +180,7 @@ public:
 	void						  Tick60s ();
 
 	void						  SqlUpdateOrInsertMetadata ( const char * key, int value );
+	void						  ProcessLauncherCommands();
 
 
 	EGameLevel					  GetGameLevel(char * pszIP);
