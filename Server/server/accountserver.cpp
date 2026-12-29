@@ -1553,15 +1553,16 @@ void AccountServer::SQLDeleteCharacter ( SQLConnection * pcDB, char * pszCharNam
 	// Move Row to deleted table characters and Delete from CharacterInfo
 	if ( pcDB->Open () )
 	{
-		if ( pcDB->Prepare ( "INSERT INTO CharacterInfoDelete SELECT * FROM CharacterInfo WHERE Name=?" ) )
+		if ( pcDB->Prepare ( "INSERT INTO CharacterInfoDelete SELECT * FROM CharacterInfo WHERE Name=? COLLATE NOCASE" ) )
 		{
 			pcDB->BindParameterInput ( 1, PARAMTYPE_String, pszCharName, 32 );
-			pcDB->Execute ();
+			if ( !pcDB->Execute () )
+				WARN ( "SQLDeleteCharacter archive insert failed for '%s' (check CharacterInfoDelete schema)", pszCharName );
 		}
 
 		// Delete Character Info from Database
 		pcDB->Clear ();
-		if ( pcDB->Prepare ( "DELETE FROM CharacterInfo WHERE Name=?" ) )
+		if ( pcDB->Prepare ( "DELETE FROM CharacterInfo WHERE Name=? COLLATE NOCASE" ) )
 		{
 			pcDB->BindParameterInput ( 1, PARAMTYPE_String, pszCharName, 32 );
 			pcDB->Execute ();
@@ -1569,7 +1570,7 @@ void AccountServer::SQLDeleteCharacter ( SQLConnection * pcDB, char * pszCharNam
 
 		// Delete Premium Items from Database
 		pcDB->Clear ();
-		if ( pcDB->Prepare ( "DELETE FROM CharacterItemTimer WHERE CharacterName=?" ) )
+		if ( pcDB->Prepare ( "DELETE FROM CharacterItemTimer WHERE CharacterName=? COLLATE NOCASE" ) )
 		{
 			pcDB->BindParameterInput ( 1, PARAMTYPE_String, pszCharName, 32 );
 			pcDB->Execute ();
@@ -1586,6 +1587,9 @@ void AccountServer::DeleteCharacter( UserData * pcUserData, PacketDeleteCharacte
 
 	if ( !pcUserData || !psPacket || psPacket->szCharname[0] == '\0' )
 		return;
+
+	INFO( "DeleteCharacter recv: char='%s' account='%s' pktUser='%s'",
+		psPacket->szCharname, pcUserData->szAccountName, psPacket->szUserID );
 
 	char szCharName[ 32 ] = { 0 };
 	STRINGCOPY( szCharName, psPacket->szCharname );
@@ -1608,7 +1612,7 @@ void AccountServer::DeleteCharacter( UserData * pcUserData, PacketDeleteCharacte
 	SQLConnection * pcDB = SQLCONNECTION( DATABASEID_UserDB_LocalServer_CharInfo );
 	if ( pcDB && pcDB->Open() )
 	{
-		if ( pcDB->Prepare( "SELECT [AccountName] FROM CharacterInfo WHERE Name=?" ) )
+		if ( pcDB->Prepare( "SELECT [AccountName] FROM CharacterInfo WHERE Name=? COLLATE NOCASE" ) )
 		{
 			pcDB->BindParameterInput( 1, PARAMTYPE_String, szCharName, 32 );
 			if ( pcDB->Execute() && pcDB->Fetch() )
@@ -1677,6 +1681,13 @@ void AccountServer::DeleteCharacter( UserData * pcUserData, PacketDeleteCharacte
 		SQLDeleteCharacter( szCharName );
 		INFO( "DeleteCharacter succeeded for '%s' (account='%s', fileExisted=%d, fileMoved=%d, dbExists=%d)",
 			szCharName, pcUserData->szAccountName, (int)bFileExisted, (int)bFileMoved, (int)bDbExists );
+
+		// Immediately push refreshed character list (PKTHDR_UserInfo) so client slots update right away
+		OnLoginSuccess( pcUserData );
+	}
+	else
+	{
+		WARN( "DeleteCharacter skipped SQL delete for '%s' (fileExisted=%d, fileMoved=%d)", szCharName, (int)bFileExisted, (int)bFileMoved );
 	}
 }
 

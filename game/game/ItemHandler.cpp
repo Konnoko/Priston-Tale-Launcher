@@ -918,8 +918,13 @@ BOOL ItemHandler::OnSetArmorUnit( UnitData * psUnit, UINT uItemCode )
 	// Set Armor
 	if ( pszArmorName )
 	{
+		char szResolvedArmor[64] = { 0 };
+		CCharacterScreen::ResolveModelPathForClass( psUnit->sCharacterData.iClass, pszArmorName, szResolvedArmor, sizeof( szResolvedArmor ) );
+		if ( szResolvedArmor[0] != '\0' )
+			STRINGCOPY( psUnit->sCharacterData.Player.szBodyModel, szResolvedArmor );
 		psUnit->bNoMove = TRUE;
-		SETPLAYERPATTERN( psUnit, pszArmorName, pszHeadCharacter );
+		SETPLAYERPATTERN( psUnit, szResolvedArmor, pszHeadCharacter );
+		CCharacterScreen::EnsureCrossGenderAnimationsForUnit( psUnit );
 		return TRUE;
 	}
 	return FALSE;

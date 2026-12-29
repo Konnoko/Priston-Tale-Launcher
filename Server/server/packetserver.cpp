@@ -513,7 +513,7 @@ BOOL PacketServer::AnalyzePacket( User * pcUser, PacketReceiving * p )
 
 		case PKTHDR_DeleteCharacter:
 			ACCOUNTSERVER->DeleteCharacter( pcUserData, (PacketDeleteCharacter*)psPacket );
-			break;
+			return TRUE;
 
 		case PKTHDR_QuestMonsterNameReq:
 			QUESTSERVER->HandleQuestMonsterNameRequest( pcUser, ((PacketCommand *)psPacket)->p1 );

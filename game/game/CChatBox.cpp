@@ -960,13 +960,6 @@ void CChatBox::BuildWindow()
 	pButtonSendMessage->SetEvent( UI::Event::Build( std::bind( &CChatBox::OnEnterKeyPressed, this, std::placeholders::_1 ) ) );
 	pButtonSendMessage->SetSelect( TRUE );
 	pWindow1->AddElement( pButtonSendMessage );
-
-	UI::Button_ptr pDiscordButton = std::make_shared<UI::Button>( Rectangle2D( 270, 195, 25, 23 ) );
-	pDiscordButton->SetID( BUTTONID_Discord );
-	pDiscordButton->SetActiveImage( UI::ImageLoader::LoadActiveImage( "game\\images\\UI\\hud\\chatbox\\discord.png", "game\\images\\UI\\hud\\chatbox\\discord_.png" ) );
-	pDiscordButton->SetEvent( UI::Event::Build( std::bind( &CChatBox::OnDiscordButtonClick, this, std::placeholders::_1 ) ) );
-	pDiscordButton->SetSelect( TRUE );
-	pWindow1->AddElement( pDiscordButton );
 }
 
 BOOL CChatBox::IsEmoteMessage( std::string strMessage, std::string & strReplace, int & iEmoteIndex, EChatColor eChatColor )

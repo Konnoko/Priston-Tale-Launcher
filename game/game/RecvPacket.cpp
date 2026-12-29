@@ -819,6 +819,10 @@ BOOL RecvPacket::AnalyzePacket( SocketData * pcSocketData, Packet * psPacket )
 			ANTICHEATHANDLER->ReceivePacketHandler( (PacketChecksumFunctionList*)psPacket );
 			break;
 
+		case PKTHDR_UserInfo:
+			CCharacterScreen::OnRecvUserInfo( (PacketUserInfo*)psPacket );
+			break;
+
 		case PKTHDR_CreateCharacter:
 			CopyMemory( &sPacketStaticCreateCharacter, (PacketCreateCharacter*)psPacket, sizeof( PacketCreateCharacter ) );
 			(*(DWORD*)0x039016E4) = (DWORD)&sPacketStaticCreateCharacter;

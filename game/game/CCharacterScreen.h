@@ -28,6 +28,9 @@ public:
 	static void			OnSendSaveDataChunk0( void * pPacket );
 	static void			ApplyPendingFemaleModelToWorldPlayer();
 	static void			EnforcePlayerModelConsistency();
+	static void			OnRecvUserInfo( struct PacketUserInfo * psPacket );
+	static const char *	ResolveModelPathForClass( int iClass, const char * pszBodyModel, char * pszOut, size_t uOutSize );
+	static void			EnsureCrossGenderAnimationsForUnit( class UnitData * pcUnit );
 
 private:
 	char				cPadding001[0x01C4];

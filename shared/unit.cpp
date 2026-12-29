@@ -155,11 +155,11 @@ bool UnitData::GetFemaleBaseForMaleClass( int iMaleClass, const char *& pszStart
 			return true;
 
 		case CHARACTERCLASS_Pikeman:
-			pszStarterBodyOut = "char\\tmABCD\\Ce001.ini";
-			pszDefaultBodyOut = "char\\tmABCD\\E001.ini";
-			pszHeadFmtOut = "char\\tmABCD\\Tfh-E%02d.inf";
-			iFemaleBaseClassOut = CHARACTERCLASS_Assassin;
-			pszLabelOut = "Assassin";
+			pszStarterBodyOut = "char\\tmABCD\\fpcd001.ini";
+			pszDefaultBodyOut = "char\\tmABCD\\fpd001.ini";
+			pszHeadFmtOut = "char\\tmABCD\\Fptfh-D%02d.inf";
+			iFemaleBaseClassOut = CHARACTERCLASS_Archer;
+			pszLabelOut = "Pikegirl";
 			return true;
 
 		case CHARACTERCLASS_Knight:

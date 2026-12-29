@@ -228,6 +228,17 @@ BOOL Game::Initialize()
 
 HINTERNET WINAPI Game::InternetOpenUrlClan( HINTERNET hInternet, LPCTSTR lpszUrl, LPCTSTR lpszHeaders, DWORD dwHeadersLength, DWORD dwFlags, DWORD_PTR dwContext )
 {
+	if ( GetPrivateProfileIntA( "Game", "OfflineClanBypass", 1, ".\\game.ini" ) != 0 )
+		return NULL;
+
+	if ( hInternet )
+	{
+		DWORD dwTimeoutMs = 1500;
+		InternetSetOptionA( hInternet, INTERNET_OPTION_CONNECT_TIMEOUT, &dwTimeoutMs, sizeof( dwTimeoutMs ) );
+		InternetSetOptionA( hInternet, INTERNET_OPTION_SEND_TIMEOUT, &dwTimeoutMs, sizeof( dwTimeoutMs ) );
+		InternetSetOptionA( hInternet, INTERNET_OPTION_RECEIVE_TIMEOUT, &dwTimeoutMs, sizeof( dwTimeoutMs ) );
+	}
+
 	return InternetOpenUrlA( hInternet, lpszUrl, "Accept: */*\r\n\r\n", lstrlenA( "Accept: */*\r\n\r\n" ), INTERNET_FLAG_DONT_CACHE, NULL );
 }
 
