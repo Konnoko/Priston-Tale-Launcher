@@ -182,8 +182,23 @@ void __cdecl OnDrawUI()
 
 BOOL __stdcall OnSendPacket( void * pPacket, BOOL bEncrypt )
 {
-	SocketData * sd = NULL;
+	SocketData * sd;
 	READTHIS( sd );
+
+	if ( sd && pPacket )
+	{
+		Packet * psHeader = (Packet *)pPacket;
+		if ( psHeader->iHeader == PKTHDR_CreateCharacter )
+		{
+			PacketCreateCharacter * psCreate = (PacketCreateCharacter *)pPacket;
+			CCharacterScreen::OnSendCreateCharacter( psCreate->szCharname );
+		}
+		else if ( psHeader->iHeader == PKTHDR_SaveData )
+		{
+			CCharacterScreen::OnSendSaveDataChunk0( pPacket );
+		}
+	}
+
 	if( sd )
 		sd->SendPacket( (Packet*)pPacket, bEncrypt );
 	return TRUE;
@@ -1399,6 +1414,7 @@ void PatchCallsToFunction_PlayAttack ()
 signed int __fastcall CustomUnitDataInit( UnitData * p_This, void * p_PlaceHolder )
 {
 	p_This->Init();
+	CCharacterScreen::OnUnitDataInit( p_This );
 	p_This->iPoisonOverlay = 0; //has a value of 256 to start with
 	p_This->bDamageReduction = 0;
 

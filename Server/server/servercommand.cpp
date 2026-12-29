@@ -2031,6 +2031,18 @@ BOOL ServerCommand::OnGameMasterAdminCommand( User * pcUser, const char * pszBuf
 		return TRUE;
 	}
 
+	if ( COMMAND( "/BotAccept", pszBuff ) )
+	{
+		BOTSERVER->AcceptBotInvite( pcUser );
+		return TRUE;
+	}
+
+	if ( COMMAND( "/BotDecline", pszBuff ) )
+	{
+		BOTSERVER->DeclineBotInvite( pcUser );
+		return TRUE;
+	}
+
 	if ( iLen = COMMAND( "/BotAuto", pszBuff ) )
 	{
 		if ( GetParameterString( pszBuff, 1, szCommandParam1 ) )
@@ -2138,9 +2150,11 @@ BOOL ServerCommand::OnGameMasterAdminCommand( User * pcUser, const char * pszBuf
 			int iZ = pcUserData->sPosition.iZ;
 			int iLv = pcUserData->sCharacterData.iLevel > 0 ? pcUserData->sCharacterData.iLevel : 10;
 			int iCreated = 0;
+			int iGroupID = BOTSERVER->AllocateGroupID();
 			if ( BOTSERVER->CreateBotPreset( "TankKS", CHARACTERCLASS_Knight, iLv + 1, iX + 16000, iY, iZ + 12000, iMapID, 45000, BOTMODE_Hunter ) ) iCreated++;
 			if ( BOTSERVER->CreateBotPreset( "HunterAS", CHARACTERCLASS_Archer, iLv, iX - 16000, iY, iZ + 12000, iMapID, 45000, BOTMODE_Hunter ) ) iCreated++;
 			if ( BOTSERVER->CreateBotPreset( "HealPRS", CHARACTERCLASS_Priestess, iLv, iX, iY, iZ - 16000, iMapID, 45000, BOTMODE_Hunter ) ) iCreated++;
+			BOTSERVER->AssignSquadGroup( iGroupID, "TankKS", "HunterAS", "HealPRS" );
 			CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Global, "> Spawned %d Hunter Bots squad (Lv.%d)!", iCreated, iLv );
 		}
 		return TRUE;

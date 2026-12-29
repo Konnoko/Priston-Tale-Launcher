@@ -478,6 +478,56 @@ int ItemHandler::RemoveItemsByCode( EItemID eID, EItemCraftType eCraft, int iTot
 	return iCount;
 }
 
+static DWORD MapMaleArmorCodeToFemale( DWORD dwCode )
+{
+	switch ( dwCode )
+	{
+		case ITEMID_WeddingSuit: return ITEMID_WeddingDress;
+		case ITEMID_WeddingSuit_Black_Gold: return ITEMID_WeddingDress_Black_Gold;
+		case ITEMID_WarriorsHanbokM: return ITEMID_WarriorsHanbokF;
+		case ITEMID_KimonoCostumeM: return ITEMID_KimonoCostumeF;
+		case ITEMID_ChineseSuitM: return ITEMID_ChineseSuitF;
+		case ITEMID_RomanticSuit: return ITEMID_RomanticDress;
+		case ITEMID_ChristmasElegantCostumeM: return ITEMID_ChristmasElegantCostumeF;
+		case ITEMID_PermanentChristmasCloatCostumeTM: return ITEMID_PermanentChristmasCloatCostumeTF;
+		case ITEMID_ChristmasCloatCostumeTM: return ITEMID_ChristmasCloatCostumeTF;
+		case ITEMID_EasterHopyCostume: return ITEMID_EasterCuepyCostume;
+		case ITEMID_PartyCostumeMale: return ITEMID_PartyCostumeFemale;
+		case ITEMID_IdasCostumeMale: return ITEMID_IdasCostumeFemale;
+		case ITEMID_ThalesArmorMale: return ITEMID_ThalesArmorFemale;
+		case ITEMID_Costume4ArmorMale: return ITEMID_Costume4ArmorFemale;
+		case ITEMID_Costume5ArmorMale: return ITEMID_Costume5ArmorFemale;
+		case ITEMID_WingArmorMale: return ITEMID_WingArmorFemale;
+		case ITEMID_DarkWingArmorMale: return ITEMID_DarkWingArmorFemale;
+		case ITEMID_SummerClotheMale: return ITEMID_SummerClotheFemale;
+		case ITEMID_SummerClotheTimedMale: return ITEMID_SummerClotheTimedFemale;
+		case ITEMID_SpringCostumeMale: return ITEMID_SpringCostumeFemale;
+		case ITEMID_YellowSpringCostumeMale: return ITEMID_YellowSpringCostumeFemale;
+		case ITEMID_Costume11ArmorMale: return ITEMID_Costume11ArmorFemale;
+		case ITEMID_BlackSuit: return ITEMID_WhiteDress;
+		case ITEMID_Costume13ArmorMale: return ITEMID_Costume13ArmorFemale;
+		case ITEMID_CasualSchoolUniformMale: return ITEMID_CasualSchoolUniformFemale;
+		case ITEMID_ElegantSchoolUniformMale: return ITEMID_ElegantSchoolUniformFemale;
+		case ITEMID_Costume16ArmorMale: return ITEMID_Costume16ArmorFemale;
+		case ITEMID_MarineCostumeMale: return ITEMID_MarineCostumeFemale;
+		case ITEMID_HopyCostume: return ITEMID_CuepyCostume;
+		case ITEMID_GaiaArmorMale: return ITEMID_GaiaArmorFemale;
+		case ITEMID_DarkIriaRobeMale: return ITEMID_DarkIriaRobeFemale;
+		case ITEMID_DarkGaiaArmorMale: return ITEMID_DarkGaiaArmorFemale;
+		case ITEMID_DarkSeasonArmorMale: return ITEMID_DarkSeasonArmorFemale;
+		case ITEMID_DarkSeasonRobeMale: return ITEMID_DarkSeasonRobeFemale;
+		case ITEMID_IriaRobeMale: return ITEMID_IriaRobeFemale;
+		case ITEMID_MikalRobeMale: return ITEMID_MikalRobeFemale;
+		case ITEMID_MartanosRobeMale: return ITEMID_MartanosRobeFemale;
+		case ITEMID_SilverCostumeMale: return ITEMID_SilverCostumeFemale;
+		case ITEMID_VampireSuit: return ITEMID_Succubus;
+		case ITEMID_VampireSuit_NoTime: return ITEMID_Succubus_NoTime;
+		case ITEMID_SkeletonSuit: return ITEMID_SkeletonDress;
+		case ITEMID_PumpkinSuit: return ITEMID_PumpkinDress;
+		default: return dwCode;
+	}
+}
+
 char * ItemHandler::GetArmorPatternName( class UnitData * pcUnit, DWORD dwCode )
 {
 	if ( dwCode == ITEMID_ChelseaSoccerTimed )
@@ -486,18 +536,54 @@ char * ItemHandler::GetArmorPatternName( class UnitData * pcUnit, DWORD dwCode )
 	if ( dwCode == ITEMID_ManchesterSoccerTimed )
 		dwCode = ITEMID_ManchesterSoccer;
 
+	int iActualClass = pcUnit ? pcUnit->sCharacterData.iClass : 0;
+	int iVisualClass = pcUnit ? pcUnit->GetVisualCharacterClass() : 0;
+	bool bFemaleVisual = (pcUnit != NULL && iVisualClass != iActualClass);
+
+	if ( dwCode == 0 )
+	{
+		if ( bFemaleVisual && iVisualClass >= 1 && iVisualClass <= _countof( saCharacterBodyLoadDefault ) )
+			return saCharacterBodyLoadDefault[iVisualClass - 1].pszFileName;
+		return NULL;
+	}
+
 	char * pszArmorName = NULL;
 	for ( int i = 0; i < _countof( saCharacterBodyList ); i++ )
 	{
 		if ( saCharacterBodyList[i].eItemID == dwCode )
 		{
-			if ( saCharacterBodyList[i].iClass == 0 || saCharacterBodyList[i].iClass == pcUnit->sCharacterData.iClass )
+			if ( saCharacterBodyList[i].iClass == 0 || saCharacterBodyList[i].iClass == iVisualClass )
 			{
 				pszArmorName = saCharacterBodyList[i].pszFileName;
 				continue;
 			}
 		}
 	}
+
+	if ( !pszArmorName && bFemaleVisual )
+	{
+		DWORD dwFemCode = MapMaleArmorCodeToFemale( dwCode );
+		if ( dwFemCode != dwCode )
+		{
+			for ( int i = 0; i < _countof( saCharacterBodyList ); i++ )
+			{
+				if ( saCharacterBodyList[i].eItemID == dwFemCode )
+				{
+					if ( saCharacterBodyList[i].iClass == 0 || saCharacterBodyList[i].iClass == iVisualClass )
+					{
+						pszArmorName = saCharacterBodyList[i].pszFileName;
+						continue;
+					}
+				}
+			}
+		}
+
+		if ( !pszArmorName && iVisualClass >= 1 && iVisualClass <= _countof( saCharacterBodyLoadDefault ) )
+		{
+			pszArmorName = saCharacterBodyLoadDefault[iVisualClass - 1].pszFileName;
+		}
+	}
+
 	return pszArmorName;
 }
 
@@ -1097,16 +1183,18 @@ BOOL ItemHandler::CanEquipItem( void * pcClassItemData, ItemData * pcItemData ) 
 			if ( iJobCode == CHARACTERCLASS_Priestess || iJobCode == CHARACTERCLASS_Magician || iJobCode == CHARACTERCLASS_Shaman )
 			{
 				bNotUse = TRUE;
+				BOOL bFemaleCaster = (UNITDATA->GetCharacterGender() == CHARACTERGENDER_Female && (iJobCode == CHARACTERCLASS_Magician || iJobCode == CHARACTERCLASS_Shaman));
+
 				// This items can be used by the classes
 				if ( iItemID == ITEMID_ChristmasCloatCostumeTM && (iJobCode == CHARACTERCLASS_Magician || iJobCode == CHARACTERCLASS_Shaman) )
 					bNotUse = FALSE;
-				if ( iItemID == ITEMID_ChristmasCloatCostumeTF && (iJobCode == CHARACTERCLASS_Priestess) )
+				if ( iItemID == ITEMID_ChristmasCloatCostumeTF && (iJobCode == CHARACTERCLASS_Priestess || bFemaleCaster) )
 					bNotUse = FALSE;
 
 				// This items can be used by the classes
 				if (iItemID == ITEMID_PermanentChristmasCloatCostumeTM && (iJobCode == CHARACTERCLASS_Magician || iJobCode == CHARACTERCLASS_Shaman))
 					bNotUse = FALSE;
-				if (iItemID == ITEMID_PermanentChristmasCloatCostumeTF && (iJobCode == CHARACTERCLASS_Priestess))
+				if (iItemID == ITEMID_PermanentChristmasCloatCostumeTF && (iJobCode == CHARACTERCLASS_Priestess || bFemaleCaster))
 					bNotUse = FALSE;
 
 				if ( iJobCode == CHARACTERCLASS_Magician || iJobCode == CHARACTERCLASS_Shaman )
@@ -1121,7 +1209,7 @@ BOOL ItemHandler::CanEquipItem( void * pcClassItemData, ItemData * pcItemData ) 
 						bNotUse = FALSE;
 				}
 
-				if ( iJobCode == CHARACTERCLASS_Priestess )
+				if ( iJobCode == CHARACTERCLASS_Priestess || bFemaleCaster )
 				{
 					if ( iItemID == ITEMID_WeddingDress ||
 						iItemID == ITEMID_WeddingDress_Black_Gold ||
@@ -1208,7 +1296,7 @@ BOOL ItemHandler::SetHairModel( DWORD dwCode, int iRank )
 
 	int iArrayCount = 0;
 
-	switch ( UNITDATA->sCharacterData.iClass )
+	switch ( UNITDATA->GetVisualCharacterClass() )
 	{
 		case CHARACTERCLASS_Fighter:
 			iArrayCount			= _countof( saFighterHeadModel );
@@ -1375,7 +1463,7 @@ EItemID ItemHandler::GetHairPotionIDFromPath( char * path )
 
 	int iArrayCount = 0;
 
-	switch (UNITDATA->sCharacterData.iClass)
+	switch (UNITDATA->GetVisualCharacterClass())
 	{
 	case CHARACTERCLASS_Fighter:
 		iArrayCount = _countof(saFighterHeadModel);
@@ -1450,7 +1538,7 @@ char * ItemHandler::GetHeadModel( DWORD dwCode, int iRank )
 
 	int iArrayCount = 0;
 
-	switch ( UNITDATA->sCharacterData.iClass )
+	switch ( UNITDATA->GetVisualCharacterClass() )
 	{
 		case CHARACTERCLASS_Fighter:
 			iArrayCount			= _countof( saFighterHeadModel );

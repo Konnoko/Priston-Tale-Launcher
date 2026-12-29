@@ -4,9 +4,251 @@
 Unit pcaUnitServer[MAX_UNITS];
 
 
+namespace
+{
+	char ToLowerAsciiChar( char c )
+	{
+		if ( c >= 'A' && c <= 'Z' )
+			return c + ('a' - 'A');
+		return c;
+	}
+
+	bool IsAsciiDigitChar( char c )
+	{
+		return c >= '0' && c <= '9';
+	}
+
+	const char * ExtractModelFileName( const char * pszPath )
+	{
+		if ( !pszPath || pszPath[0] == '\0' )
+			return NULL;
+
+		const char * pszBase = pszPath;
+		for ( const char * p = pszPath; *p != '\0'; ++p )
+		{
+			if ( *p == '\\' || *p == '/' )
+				pszBase = p + 1;
+		}
+		return pszBase;
+	}
+
+	bool ContainsCaseInsensitive( const char * pszHaystack, const char * pszNeedle )
+	{
+		if ( !pszHaystack || !pszNeedle || pszNeedle[0] == '\0' )
+			return false;
+
+		for ( const char * h = pszHaystack; *h != '\0'; ++h )
+		{
+			const char * p1 = h;
+			const char * p2 = pszNeedle;
+			while ( *p1 != '\0' && *p2 != '\0' && ToLowerAsciiChar( *p1 ) == ToLowerAsciiChar( *p2 ) )
+			{
+				++p1;
+				++p2;
+			}
+			if ( *p2 == '\0' )
+				return true;
+		}
+		return false;
+	}
+
+	bool HasPrefixAndDigit( const char * pszFile, const char * pszPrefix )
+	{
+		if ( !pszFile || !pszPrefix )
+			return false;
+
+		while ( *pszPrefix != '\0' )
+		{
+			if ( ToLowerAsciiChar( *pszFile ) != ToLowerAsciiChar( *pszPrefix ) )
+				return false;
+			++pszFile;
+			++pszPrefix;
+		}
+		return IsAsciiDigitChar( *pszFile );
+	}
+}
+
+bool UnitData::IsMaleCharacterClass( int iClass )
+{
+	return iClass == CHARACTERCLASS_Fighter ||
+		iClass == CHARACTERCLASS_Mechanician ||
+		iClass == CHARACTERCLASS_Pikeman ||
+		iClass == CHARACTERCLASS_Knight ||
+		iClass == CHARACTERCLASS_Magician ||
+		iClass == CHARACTERCLASS_Shaman;
+}
+
+bool UnitData::IsFemaleBodyModelPath( const char * pszBodyModel )
+{
+	const char * pszFile = ExtractModelFileName( pszBodyModel );
+	if ( !pszFile )
+		return false;
+
+	return HasPrefixAndDigit( pszFile, "cd" ) || HasPrefixAndDigit( pszFile, "d" ) ||
+		HasPrefixAndDigit( pszFile, "ce" ) || HasPrefixAndDigit( pszFile, "e" ) ||
+		HasPrefixAndDigit( pszFile, "cmb" ) || HasPrefixAndDigit( pszFile, "mb" ) ||
+		HasPrefixAndDigit( pszFile, "cmc" ) || HasPrefixAndDigit( pszFile, "mc" );
+}
+
+bool UnitData::IsFemaleHeadModelPath( const char * pszHeadModel )
+{
+	if ( !pszHeadModel || pszHeadModel[0] == '\0' )
+		return false;
+
+	return ContainsCaseInsensitive( pszHeadModel, "tfh" ) ||
+		ContainsCaseInsensitive( pszHeadModel, "mfh" ) ||
+		ContainsCaseInsensitive( pszHeadModel, "harcher" ) ||
+		ContainsCaseInsensitive( pszHeadModel, "hassassin" ) ||
+		ContainsCaseInsensitive( pszHeadModel, "hatalanta" ) ||
+		ContainsCaseInsensitive( pszHeadModel, "hpriestess" ) ||
+		ContainsCaseInsensitive( pszHeadModel, "asxmas" ) ||
+		ContainsCaseInsensitive( pszHeadModel, "assxmas" ) ||
+		ContainsCaseInsensitive( pszHeadModel, "ataxmas" ) ||
+		ContainsCaseInsensitive( pszHeadModel, "prsxmas" ) ||
+		ContainsCaseInsensitive( pszHeadModel, "ar0nas" ) ||
+		ContainsCaseInsensitive( pszHeadModel, "ar0nass" ) ||
+		ContainsCaseInsensitive( pszHeadModel, "ar0nata" ) ||
+		ContainsCaseInsensitive( pszHeadModel, "ar0nprs" );
+}
+
+int UnitData::GetFemaleClassFromModelPaths( const char * pszBodyModel, const char * pszHeadModel )
+{
+	const char * pszFile = ExtractModelFileName( pszBodyModel );
+	if ( pszFile )
+	{
+		if ( HasPrefixAndDigit( pszFile, "cd" ) || HasPrefixAndDigit( pszFile, "d" ) )
+			return CHARACTERCLASS_Archer;
+		if ( HasPrefixAndDigit( pszFile, "ce" ) || HasPrefixAndDigit( pszFile, "e" ) )
+			return CHARACTERCLASS_Assassin;
+		if ( HasPrefixAndDigit( pszFile, "cmb" ) || HasPrefixAndDigit( pszFile, "mb" ) )
+			return CHARACTERCLASS_Atalanta;
+		if ( HasPrefixAndDigit( pszFile, "cmc" ) || HasPrefixAndDigit( pszFile, "mc" ) )
+			return CHARACTERCLASS_Priestess;
+	}
+
+	if ( pszHeadModel && pszHeadModel[0] != '\0' )
+	{
+		if ( ContainsCaseInsensitive( pszHeadModel, "tfh-d" ) || ContainsCaseInsensitive( pszHeadModel, "tfh_d" ) || ContainsCaseInsensitive( pszHeadModel, "tfhd" ) || ContainsCaseInsensitive( pszHeadModel, "harcher" ) || ContainsCaseInsensitive( pszHeadModel, "asxmas" ) || ContainsCaseInsensitive( pszHeadModel, "ar0nas." ) )
+			return CHARACTERCLASS_Archer;
+		if ( ContainsCaseInsensitive( pszHeadModel, "tfh-e" ) || ContainsCaseInsensitive( pszHeadModel, "tfh_e" ) || ContainsCaseInsensitive( pszHeadModel, "tfhe" ) || ContainsCaseInsensitive( pszHeadModel, "hassassin" ) || ContainsCaseInsensitive( pszHeadModel, "assxmas" ) || ContainsCaseInsensitive( pszHeadModel, "ar0nass" ) )
+			return CHARACTERCLASS_Assassin;
+		if ( ContainsCaseInsensitive( pszHeadModel, "mfh-b" ) || ContainsCaseInsensitive( pszHeadModel, "mfh_b" ) || ContainsCaseInsensitive( pszHeadModel, "mfhb" ) || ContainsCaseInsensitive( pszHeadModel, "hatalanta" ) || ContainsCaseInsensitive( pszHeadModel, "ataxmas" ) || ContainsCaseInsensitive( pszHeadModel, "ar0nata" ) )
+			return CHARACTERCLASS_Atalanta;
+		if ( ContainsCaseInsensitive( pszHeadModel, "mfh-c" ) || ContainsCaseInsensitive( pszHeadModel, "mfh_c" ) || ContainsCaseInsensitive( pszHeadModel, "mfhc" ) || ContainsCaseInsensitive( pszHeadModel, "hpriestess" ) || ContainsCaseInsensitive( pszHeadModel, "prsxmas" ) || ContainsCaseInsensitive( pszHeadModel, "ar0nprs" ) )
+			return CHARACTERCLASS_Priestess;
+	}
+
+	return CHARACTERCLASS_None;
+}
+
+bool UnitData::GetFemaleBaseForMaleClass( int iMaleClass, const char *& pszStarterBodyOut, const char *& pszDefaultBodyOut, const char *& pszHeadFmtOut, int & iFemaleBaseClassOut, const char *& pszLabelOut )
+{
+	switch ( iMaleClass )
+	{
+		case CHARACTERCLASS_Fighter:
+		case CHARACTERCLASS_Mechanician:
+			pszStarterBodyOut = "char\\tmABCD\\Cd001.ini";
+			pszDefaultBodyOut = "char\\tmABCD\\D001.ini";
+			pszHeadFmtOut = "char\\tmABCD\\Tfh-D%02d.inf";
+			iFemaleBaseClassOut = CHARACTERCLASS_Archer;
+			pszLabelOut = "Archer";
+			return true;
+
+		case CHARACTERCLASS_Pikeman:
+			pszStarterBodyOut = "char\\tmABCD\\Ce001.ini";
+			pszDefaultBodyOut = "char\\tmABCD\\E001.ini";
+			pszHeadFmtOut = "char\\tmABCD\\Tfh-E%02d.inf";
+			iFemaleBaseClassOut = CHARACTERCLASS_Assassin;
+			pszLabelOut = "Assassin";
+			return true;
+
+		case CHARACTERCLASS_Knight:
+			pszStarterBodyOut = "char\\tmABCD\\Cmb001.ini";
+			pszDefaultBodyOut = "char\\tmABCD\\mB001.ini";
+			pszHeadFmtOut = "char\\tmABCD\\Mfh-B%02d.inf";
+			iFemaleBaseClassOut = CHARACTERCLASS_Atalanta;
+			pszLabelOut = "Atalanta";
+			return true;
+
+		case CHARACTERCLASS_Magician:
+		case CHARACTERCLASS_Shaman:
+			pszStarterBodyOut = "char\\tmABCD\\Cmc001.ini";
+			pszDefaultBodyOut = "char\\tmABCD\\mC001.ini";
+			pszHeadFmtOut = "char\\tmABCD\\Mfh-C%02d.inf";
+			iFemaleBaseClassOut = CHARACTERCLASS_Priestess;
+			pszLabelOut = "Priestess";
+			return true;
+
+		default:
+			pszStarterBodyOut = NULL;
+			pszDefaultBodyOut = NULL;
+			pszHeadFmtOut = NULL;
+			iFemaleBaseClassOut = CHARACTERCLASS_None;
+			pszLabelOut = NULL;
+			return false;
+	}
+}
+
+bool UnitData::GetMaleStarterForClass( int iMaleClass, const char *& pszStarterBodyOut, const char *& pszHeadFmtOut )
+{
+	switch ( iMaleClass )
+	{
+		case CHARACTERCLASS_Fighter:
+			pszStarterBodyOut = "char\\tmABCD\\Cb001.ini";
+			pszHeadFmtOut = "char\\tmABCD\\Tmh-B%02d.inf";
+			return true;
+
+		case CHARACTERCLASS_Mechanician:
+			pszStarterBodyOut = "char\\tmABCD\\Ca001.ini";
+			pszHeadFmtOut = "char\\tmABCD\\Tmh-A%02d.inf";
+			return true;
+
+		case CHARACTERCLASS_Pikeman:
+			pszStarterBodyOut = "char\\tmABCD\\Cc001.ini";
+			pszHeadFmtOut = "char\\tmABCD\\Tmh-C%02d.inf";
+			return true;
+
+		case CHARACTERCLASS_Knight:
+			pszStarterBodyOut = "char\\tmABCD\\Cma001.ini";
+			pszHeadFmtOut = "char\\tmABCD\\Mmh-A%02d.inf";
+			return true;
+
+		case CHARACTERCLASS_Magician:
+			pszStarterBodyOut = "char\\tmABCD\\Cmd001.ini";
+			pszHeadFmtOut = "char\\tmABCD\\Mmh-D%02d.inf";
+			return true;
+
+		case CHARACTERCLASS_Shaman:
+			pszStarterBodyOut = "char\\tmABCD\\Cme001.ini";
+			pszHeadFmtOut = "char\\tmABCD\\Mmh-E%02d.inf";
+			return true;
+
+		default:
+			pszStarterBodyOut = NULL;
+			pszHeadFmtOut = NULL;
+			return false;
+	}
+}
+
+int UnitData::GetVisualCharacterClass()
+{
+	if ( IsMaleCharacterClass( this->sCharacterData.iClass ) )
+	{
+		int iFemaleClass = GetFemaleClassFromModelPaths( this->sCharacterData.Player.szBodyModel, this->sCharacterData.Player.szHeadModel );
+		if ( iFemaleClass != CHARACTERCLASS_None )
+			return iFemaleClass;
+	}
+
+	return this->sCharacterData.iClass;
+}
+
 ECharacterGender UnitData::GetCharacterGender()
 {
 	if( this->sCharacterData.iClass == 3 || this->sCharacterData.iClass == 5 || this->sCharacterData.iClass == 8 || this->sCharacterData.iClass == 9 )
+		return CHARACTERGENDER_Female;
+
+	if ( IsMaleCharacterClass( this->sCharacterData.iClass ) &&
+		(IsFemaleBodyModelPath( this->sCharacterData.Player.szBodyModel ) || IsFemaleHeadModelPath( this->sCharacterData.Player.szHeadModel )) )
 		return CHARACTERGENDER_Female;
 
 	return CHARACTERGENDER_Male;

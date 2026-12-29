@@ -2324,6 +2324,9 @@ BOOL __cdecl RenderUnitData( UnitData * pcUnitData )
 	EXEModel * pcBodyMeshContainer = pcUnitData->pcBodyMeshContainer;
 	EXEModel * pcHeadMeshContainer = pcUnitData->pcHeadMeshContainer;
 
+	if ( pcBodyMeshContainer == NULL )
+		return FALSE;
+
 	pcBodyMeshContainer->SetPosition( &pcUnitData->sPosi, &sAngle );
 
 	if ( pcBodyMeshContainer->pcBoneContainer && ((int)pcBodyMeshContainer->pcBoneContainer->uMaxFrame > pcUnitData->iFrame) )
@@ -2502,7 +2505,7 @@ BOOL __cdecl RenderUnitData( UnitData * pcUnitData )
 		}
 	}
 
-	if ( pcUnitData->pcHead && pcHeadMeshContainer && (pcUnitData->iPatDispMode & 2) )
+	if ( pcUnitData->pcHead && pcUnitData->pcHead->psModelData && pcHeadMeshContainer && (pcUnitData->iPatDispMode & 2) )
 	{
 
 		ModelData::MeshQuality * psMeshQuality = &pcUnitData->pcHead->psModelData->sMediumMeshQuality;
@@ -2561,6 +2564,8 @@ BOOL __cdecl RenderUnitData( UnitData * pcUnitData )
 		pcUnitData->sRenderPoint.iZ = RENDERER->GetRectangle2D( pcUnitData->sPosition.iX, pcUnitData->sPosition.iY + (iHeightModel >> 1), pcUnitData->sPosition.iZ, iWidthModel, iHeightModel, &pcUnitData->rRenderRectangle, &sPoint );
 		pcUnitData->sRenderPoint.iX = sPoint.iX;
 		pcUnitData->sRenderPoint.iY = sPoint.iY;
+
+		CCharacterScreen::OnUnitRender( pcUnitData );
 
 		if ( bUIDebug )
 		{
@@ -3209,11 +3214,15 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 
 		if ( bKeepBotAnim )
 		{
-			if ( (pcUnitData->GetAnimation() == ANIMATIONTYPE_Walking) || (pcUnitData->GetAnimation() == ANIMATIONTYPE_Running) )
+			if ( pcUnitData->GetAnimation() == ANIMATIONTYPE_Running )
 			{
 				int iMovementSpeed = (((pcUnitData->sCharacterData.iMovementSpeed * 5) + 145) << 1);
 				iMovementSpeed = (iMovementSpeed * 80) / 300;
 				pcUnitData->iFrame += iMovementSpeed - 8;
+			}
+			else if ( pcUnitData->GetAnimation() == ANIMATIONTYPE_Walking )
+			{
+				pcUnitData->iFrame += 72;
 			}
 			else if ( (pcUnitData->GetAnimation() == ANIMATIONTYPE_Attack) || (pcUnitData->GetAnimation() == ANIMATIONTYPE_Skill) )
 			{
@@ -3273,7 +3282,8 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 			(psPlayBuff->saAngle[3] == ANIMATIONTYPE_Idle ||
 			 psPlayBuff->saAngle[3] == ANIMATIONTYPE_Walking ||
 			 psPlayBuff->saAngle[3] == ANIMATIONTYPE_Running ||
-			 psPlayBuff->saAngle[3] == ANIMATIONTYPE_Attack) )
+			 psPlayBuff->saAngle[3] == ANIMATIONTYPE_Attack ||
+			 psPlayBuff->saAngle[3] == ANIMATIONTYPE_Skill) )
 		{
 			bIsBotFrame = true;
 
@@ -3316,16 +3326,31 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 
 			EAnimationType eDesired = (EAnimationType)psPlayBuff->saAngle[3];
 			bool bNewAttackSwing = (eDesired == ANIMATIONTYPE_Attack && s_mapBotAttackSeq[pcUnitData->iID] != psPlayBuff->saAngle[2]);
-			if ( bNewAttackSwing )
+			bool bNewSkillCast = (eDesired == ANIMATIONTYPE_Skill && s_mapBotAttackSeq[pcUnitData->iID] != psPlayBuff->saAngle[2]);
+			if ( bNewAttackSwing || bNewSkillCast )
 				s_mapBotAttackSeq[pcUnitData->iID] = psPlayBuff->saAngle[2];
 
 			s_mapBotAnimTime[pcUnitData->iID] = TICKCOUNT;
 			s_mapBotAnimState[pcUnitData->iID] = eDesired;
 			pcUnitData->iAction = iOldAction;
-			if ( pcUnitData->GetAnimation() != eDesired || bEquipChanged || bNewAttackSwing )
+			if ( pcUnitData->GetAnimation() != eDesired || bEquipChanged || bNewAttackSwing || bNewSkillCast )
 			{
-				if ( !pcUnitData->Animate( eDesired ) && eDesired == ANIMATIONTYPE_Running )
-					pcUnitData->Animate( ANIMATIONTYPE_Walking );
+				if ( !pcUnitData->Animate( eDesired ) )
+				{
+					if ( eDesired == ANIMATIONTYPE_Running )
+						pcUnitData->Animate( ANIMATIONTYPE_Walking );
+					else if ( eDesired == ANIMATIONTYPE_Skill )
+						pcUnitData->Animate( ANIMATIONTYPE_Attack );
+				}
+				if ( bNewSkillCast && psPlayBuff->saEquippedItems[smPLAYBUFF_ITEM_SKIL] >= 0 )
+				{
+					short sSkillCode = psPlayBuff->saEquippedItems[smPLAYBUFF_ITEM_SKIL];
+					ActiveSkill sBotSkill{};
+					sBotSkill.cLevel = sSkillCode & 0xF;
+					sBotSkill.cSkillTinyID = (sSkillCode >> 8) & 0xFF;
+					pcUnitData->sActiveSkill.iValue = sBotSkill.iValue;
+					SKILLMANAGERHANDLER->BeginSkill( pcUnitData, sBotSkill.iValue, sBotSkill.cLevel, pcUnitData->pcTarget, 0, 0, 0 );
+				}
 			}
 		}
 		else if (pcUnitData->iAction == 0)
@@ -4910,8 +4935,10 @@ BOOL FreeUnitData( UnitData * pcUnitData )
 		SAFE_DELETE_ARRAY( pcUnitData->pcaUnitDataTargetList );
 	}
 
+	CCharacterScreen::OnUnitFree( pcUnitData );
+
 	if ( (pcUnitData->sCharacterData.iType == CHARACTERTYPE_Player) || (pcUnitData->PkMode_CharState == CHARACTERTYPE_Player) )
-		pcUnitData->psModelAnimation = ITEMHANDLER->GetModelDefault( pcUnitData->sCharacterData.iClass );
+		pcUnitData->psModelAnimation = ITEMHANDLER->GetModelDefault( pcUnitData->GetVisualCharacterClass() );
 
 	return TRUE;
 }

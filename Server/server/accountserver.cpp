@@ -1584,33 +1584,99 @@ void AccountServer::DeleteCharacter( UserData * pcUserData, PacketDeleteCharacte
 	// Create Folder
 	CreateDirectoryA( "Data\\CharacterDelete", NULL );
 
-	// User alive?
-	if ( pcUserData )
+	if ( !pcUserData || !psPacket || psPacket->szCharname[0] == '\0' )
+		return;
+
+	char szCharName[ 32 ] = { 0 };
+	STRINGCOPY( szCharName, psPacket->szCharname );
+	int iNameLen = (int)strlen( szCharName );
+	while ( iNameLen > 0 && (szCharName[iNameLen - 1] == ' ' || szCharName[iNameLen - 1] == '\t') )
 	{
-		// Mismatch UserID and not SQL Inject code?
-		if ( STRINGCOMPARE( pcUserData->szAccountName, psPacket->szUserID ) )
+		szCharName[--iNameLen] = '\0';
+	}
+	if ( iNameLen <= 0 || strchr( szCharName, '/' ) || strchr( szCharName, '\\' ) || strchr( szCharName, ':' ) || strstr( szCharName, ".." ) )
+	{
+		WARN( "DeleteCharacter rejected invalid character name for account '%s'", pcUserData->szAccountName );
+		return;
+	}
+
+	// Verify ownership against both packet UserID and SQL CharacterInfo (case-insensitive)
+	bool bPacketAccountMatch = (pcUserData->szAccountName[0] != '\0' && STRINGCOMPAREI( pcUserData->szAccountName, psPacket->szUserID ));
+	bool bDbExists = false;
+	bool bDbOwner = false;
+
+	SQLConnection * pcDB = SQLCONNECTION( DATABASEID_UserDB_LocalServer_CharInfo );
+	if ( pcDB && pcDB->Open() )
+	{
+		if ( pcDB->Prepare( "SELECT [AccountName] FROM CharacterInfo WHERE Name=?" ) )
 		{
-			// Old Character
-			char szFilePath[ 128 ] = { 0 };
-			STRINGFORMAT( szFilePath, "Data\\CharacterDelete\\%s.chr", psPacket->szCharname );
-
-			// File exists? Delete
-			if ( FILEEXIST( szFilePath ) )
-				DeleteFileA( szFilePath );
-
-			// Move data to deleted folder ( backup if player delete acidentally )
-			char szNewFilePath[ 128 ] = { 0 };
-
-			ZeroMemory( szFilePath, 128 );
-			STRINGFORMAT( szFilePath, "Data\\Character\\%s.chr", psPacket->szCharname );
-			STRINGFORMAT( szNewFilePath, "Data\\CharacterDelete\\%s.chr", psPacket->szCharname );
-
-			// Success?
-			if ( MoveFileA( szFilePath, szNewFilePath ) )
+			pcDB->BindParameterInput( 1, PARAMTYPE_String, szCharName, 32 );
+			if ( pcDB->Execute() && pcDB->Fetch() )
 			{
-				SQLDeleteCharacter ( psPacket->szCharname );
+				bDbExists = true;
+				char szDbAccount[ 32 ] = { 0 };
+				pcDB->GetData( 1, PARAMTYPE_String, szDbAccount, _countof( szDbAccount ) );
+				bDbOwner = STRINGCOMPAREI( szDbAccount, pcUserData->szAccountName );
 			}
 		}
+		pcDB->Close();
+	}
+
+	if ( (bDbExists && !bDbOwner) || (!bPacketAccountMatch && !bDbOwner) )
+	{
+		WARN( "DeleteCharacter denied for '%s' (account='%s', pktUser='%s', dbExists=%d, dbOwner=%d)",
+			szCharName, pcUserData->szAccountName, psPacket->szUserID, (int)bDbExists, (int)bDbOwner );
+		return;
+	}
+
+	char szFilePath[ 128 ] = { 0 };
+	char szNewFilePath[ 128 ] = { 0 };
+	STRINGFORMAT( szFilePath, "Data\\Character\\%s.chr", szCharName );
+	STRINGFORMAT( szNewFilePath, "Data\\CharacterDelete\\%s.chr", szCharName );
+
+	bool bFileExisted = FILEEXIST( szFilePath ) ? true : false;
+	bool bFileMoved = false;
+
+	if ( bFileExisted )
+	{
+		SetFileAttributesA( szFilePath, FILE_ATTRIBUTE_NORMAL );
+		if ( FILEEXIST( szNewFilePath ) )
+		{
+			SetFileAttributesA( szNewFilePath, FILE_ATTRIBUTE_NORMAL );
+			DeleteFileA( szNewFilePath );
+		}
+
+		if ( MoveFileExA( szFilePath, szNewFilePath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED ) )
+		{
+			bFileMoved = true;
+		}
+		else if ( CopyFileA( szFilePath, szNewFilePath, FALSE ) && DeleteFileA( szFilePath ) )
+		{
+			bFileMoved = true;
+		}
+		else
+		{
+			WARN( "DeleteCharacter failed moving '%s' -> '%s' (err=%lu)", szFilePath, szNewFilePath, GetLastError() );
+		}
+	}
+
+	// Move optional .chd file if present
+	char szChdPath[ 128 ] = { 0 };
+	char szChdNewPath[ 128 ] = { 0 };
+	STRINGFORMAT( szChdPath, "Data\\Character\\%s.chd", szCharName );
+	STRINGFORMAT( szChdNewPath, "Data\\CharacterDelete\\%s.chd", szCharName );
+	if ( FILEEXIST( szChdPath ) )
+	{
+		SetFileAttributesA( szChdPath, FILE_ATTRIBUTE_NORMAL );
+		MoveFileExA( szChdPath, szChdNewPath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED );
+	}
+
+	// Delete from SQL if .chr was moved OR if .chr was already missing on disk (orphan SQL record)
+	if ( bFileMoved || !bFileExisted )
+	{
+		SQLDeleteCharacter( szCharName );
+		INFO( "DeleteCharacter succeeded for '%s' (account='%s', fileExisted=%d, fileMoved=%d, dbExists=%d)",
+			szCharName, pcUserData->szAccountName, (int)bFileExisted, (int)bFileMoved, (int)bDbExists );
 	}
 }
 

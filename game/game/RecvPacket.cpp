@@ -822,6 +822,7 @@ BOOL RecvPacket::AnalyzePacket( SocketData * pcSocketData, Packet * psPacket )
 		case PKTHDR_CreateCharacter:
 			CopyMemory( &sPacketStaticCreateCharacter, (PacketCreateCharacter*)psPacket, sizeof( PacketCreateCharacter ) );
 			(*(DWORD*)0x039016E4) = (DWORD)&sPacketStaticCreateCharacter;
+			CCharacterScreen::OnCreateCharacterResult( sPacketStaticCreateCharacter.iCode );
 			break;
 
 		case PKTHDR_PerfectItemData:

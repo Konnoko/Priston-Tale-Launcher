@@ -39,7 +39,17 @@ void CPartyHandler::ProcessPacket( User * pcUser, PacketRequestRaid * psPacket )
 
 void CPartyHandler::HandlePacket(User * pcUser, PacketRequestParty * psPacket)
 {
-	if (!pcUser && !psPacket)
+	if (!pcUser || !psPacket)
+		return;
+
+	// Si el jugador acepto una solicitud de bot con iPartyRequestType == 2
+	if (psPacket->eState == PARTYSTATE_Success &&
+		BOTSERVER->HandleNativePartyAccept( pcUser, psPacket ))
+		return;
+
+	// Si el jugador invita manualmente a un bot (click derecho -> Party)
+	if (psPacket->eState != PARTYSTATE_Failed && psPacket->iTargetID != 0 &&
+		BOTSERVER->HandleNativePartyInviteBot( pcUser, psPacket ))
 		return;
 
 	if (psPacket->iTargetID && psPacket->eState != PARTYSTATE_Failed)
@@ -200,6 +210,11 @@ void CPartyHandler::HandlePacket( User * pcUser, PacketJoinParty * psPacket )
 	if( !pcUser || !psPacket )
 		return;
 
+	// FIX PRINCIPAL: al dar "Yes" en el dialogo nativo de un bot (PARTYSTATE_Success),
+	// el cliente envia PKTHDR_JoinParty (NO PKTHDR_RequestParty).
+	if( BOTSERVER->HandleNativePartyJoin( pcUser, psPacket->iID ) )
+		return;
+
 	User * pcOtherUser = USERDATATOUSER( USERDATABYID(psPacket->iID) );
 
 	if (pcOtherUser && pcOtherUser->IsConnected())
@@ -218,6 +233,9 @@ void CPartyHandler::HandlePacket( User * pcUser, PacketJoinParty * psPacket )
 void CPartyHandler::HandlePacket( User * pcUser, PacketActionParty * psPacket )
 {
 	if( !pcUser || !psPacket )
+		return;
+
+	if( BOTSERVER->HandleNativePartyAction( pcUser, psPacket ) )
 		return;
 
 	if( !pcUser->bParty || !pcUser->psParty )

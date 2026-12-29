@@ -950,7 +950,7 @@ void CharacterGame::ResetHead( BOOL bDefault )
 	char cTier[2] = { UNITDATA->sCharacterData.iRank ? 0x60 + (char)UNITDATA->sCharacterData.iRank : 0, 0 };
 	char cChar[2] = { UNITDATA->sCharacterData.iRank == 2 ? '_' : '-', 0 };
 
-	switch ( UNITDATA->sCharacterData.iClass )
+	switch ( UNITDATA->GetVisualCharacterClass() )
 	{
 		case CHARACTERCLASS_Fighter:
 			STRINGFORMAT( szNewHeadModel, "char\\tmABCD\\Tmh%sB01%s.inf", cChar, cTier );

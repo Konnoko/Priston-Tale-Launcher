@@ -2337,8 +2337,8 @@ void UnitGame::HandlePacketUnitStatus( UnitData * pcUnitData, Packet * psPacket 
 		PlayBufferData * psBotBuffData = (PlayBufferData *)(psPacketPlayData + 1);
 		PlayBuffer * psSrc = &psBotBuffData->sPlayBuff;
 
-		if ( (pcUnitData->iPlayBuffPosiEnd - pcUnitData->iPlayBuffCnt) > 4 )
-			pcUnitData->iPlayBuffCnt = pcUnitData->iPlayBuffPosiEnd - 1;
+		if ( (pcUnitData->iPlayBuffPosiEnd - pcUnitData->iPlayBuffCnt) > 6 )
+			pcUnitData->iPlayBuffCnt = pcUnitData->iPlayBuffPosiEnd - 2;
 
 		auto PushBotFrame = [&]( int iFX, int iFY, int iFZ )
 		{

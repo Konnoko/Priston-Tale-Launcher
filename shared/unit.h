@@ -850,6 +850,13 @@ public:
 #endif
 
 	ECharacterGender				GetCharacterGender();
+	int								GetVisualCharacterClass();
+	static bool						IsMaleCharacterClass( int iClass );
+	static bool						IsFemaleBodyModelPath( const char * pszBodyModel );
+	static bool						IsFemaleHeadModelPath( const char * pszHeadModel );
+	static int						GetFemaleClassFromModelPaths( const char * pszBodyModel, const char * pszHeadModel );
+	static bool						GetFemaleBaseForMaleClass( int iMaleClass, const char *& pszStarterBodyOut, const char *& pszDefaultBodyOut, const char *& pszHeadFmtOut, int & iFemaleBaseClassOut, const char *& pszLabelOut );
+	static bool						GetMaleStarterForClass( int iMaleClass, const char *& pszStarterBodyOut, const char *& pszHeadFmtOut );
 	EAnimationType					GetAnimation() { return psModelAnimation ? psModelAnimation->iType : ANIMATIONTYPE_None; }
 	BOOL							IsDead() { return (GetAnimation() == ANIMATIONTYPE_Die); }
 	BOOL							IsAttackAnimation() { return ((GetAnimation() == ANIMATIONTYPE_Attack) || (GetAnimation() == ANIMATIONTYPE_Skill)); }

@@ -192,7 +192,12 @@ void CWorldScreen::Update( float fTime )
 			bHUDInitialized = true;
 			INIT( HUDHANDLER );
 			OnResolutionChanged();
+			CCharacterScreen::ApplyPendingFemaleModelToWorldPlayer();
 		}
+	}
+	else if( UNITDATA && bHUDInitialized && UNITDATA->sCharacterData.iFlag > 0 )
+	{
+		CCharacterScreen::EnforcePlayerModelConsistency();
 	}
 }
 

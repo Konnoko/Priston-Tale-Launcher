@@ -1,6 +1,6 @@
 #pragma once
 
-#define _MAX_BOTSERVER							80
+#define _MAX_BOTSERVER							220
 #define _MAX_BOTSHOP_ITEMS						8
 
 #define _RICARTEN_XMIN							-306087
@@ -71,6 +71,13 @@ struct SBotServer
 	short										sAttackSeq;
 	BOOL										bAutoAI;
 	BOOL										bAutoSpawned;
+	BOOL										bPermanent;
+	BOOL										bWasNearPlayer;
+	int											iHomeMapID;
+	char										szTitle[25];
+	short										sTitleRarity;
+	short										sPlayerAuraId;
+	DWORD										dwNextEffectSyncTime;
 	DWORD										dwNextMoveTime;
 	DWORD										dwNextChatTime;
 	DWORD										dwNextAttackTime;
@@ -79,6 +86,18 @@ struct SBotServer
 	DWORD										dwLeaveEndTime;
 	DWORD										dwOwnerID;
 	DWORD										dwNextHealTime;
+	DWORD										dwLastMoveTick;
+	DWORD										dwNextSkillTime;
+	DWORD										dwSkillAnimUntil;
+	short										sActiveSkillCode;
+	int											iGroupID;
+	int											iGroupSlot;
+	DWORD										dwLastNetSyncTime;
+	DWORD										dwApproachInviteUserID;
+	DWORD										dwApproachEndTime;
+	DWORD										dwInvitedUserID;
+	DWORD										dwInviteExpireTime;
+	DWORD										dwNextInviteCheckTime;
 	char										szTextSay[128];
 	BOOL										bSay;
 	char										szShopTitle[128];
@@ -101,6 +120,21 @@ protected:
 	DWORD										dwNextAutoPopulateTime = 0;
 	BOOL										bAutoWorldEnabled = TRUE;
 	BOOL										baMapPopulated[64];
+	int											iNextGroupID = 1;
+	DWORD										dwNextPartyInviteGlobal = 0;
+	DWORD										dwNextPartyDataSync = 0;
+	int											iBotPartyMode = PARTYMODE_Normal;
+	DWORD										dwNextNearRevealTime = 0;
+	int											iPendingTownMapID = -1;
+	int											iPendingTownIdx = 0;
+	int											iPendingTownLimit = 0;
+	int											iPendingTownX = 0;
+	int											iPendingTownY = 0;
+	int											iPendingTownZ = 0;
+	int											iPendingTownBaseLv = 0;
+	int											iPendingTownShopIdx = 0;
+	DWORD										dwNextTownSpawnTick = 0;
+	BOOL										baPriestessSpawned[72];
 private:
 	SBotServer									sBotData[_MAX_BOTSERVER];
 
@@ -108,9 +142,21 @@ private:
 
 	SBotServer									* FindBotByName( const char * pszCharName );
 
-	BOOL										Inside( int iX, int iZ );
+	BOOL										Inside( int iX, int iZ ) const;
+
+	BOOL										IsTownMap( int iMapID ) const;
 
 	BOOL										HasPlayerInMap( int iMapID );
+
+	int											CountBotsInMap( int iMapID, BOOL bExcludeCompanions = TRUE );
+
+	BOOL										IsValidMapPosition( int iMapID, int iX, int iY, int iZ ) const;
+
+	BOOL										FindWalkableSpot( int iMapID, int iOriginX, int iOriginY, int iOriginZ, int iTargetX, int iTargetZ, int & outX, int & outY, int & outZ, int iMaxHeightDiff = 0x2000 ) const;
+
+	BOOL										FindWalkableDistrictSpot( int iMapID, int iRefY, int iAnchorX, int iAnchorZ, int & outX, int & outY, int & outZ ) const;
+
+	BOOL										HasPendingInviteForUser( DWORD dwUserID, DWORD dwNow ) const;
 
 	void										PopulateWorldForPlayers( DWORD dwNow );
 
@@ -122,23 +168,59 @@ private:
 
 	void										EquipStarterWeapon( SBotServer * psBotData, ECharacterClass eClass );
 
-	void										SetupDefaultShopItems( SBotServer * psBotData );
+	void										SetupDefaultShopItems( SBotServer * psBotData, int iShopPreset = 0 );
 
 	UnitData									* FindNearestMonster( SBotServer * psBotData, int iMaxRange );
 
-	void										UpdateRoamAI( SBotServer * psBotData, DWORD dwNow );
+	int											CountCompanionsForOwner( DWORD dwOwnerID );
 
-	void										UpdateHunterAI( SBotServer * psBotData, DWORD dwNow );
+	int											GetMoveStep( SBotServer * psBotData, DWORD dwDeltaMs, BOOL bRunning );
+
+	short										PickClassSkill( ECharacterClass eClass, int iLevel, BOOL bHealing );
+
+	void										TryHealSelfOrParty( SBotServer * psBotData, DWORD dwNow );
+
+	BOOL										UpdateApproachInviteAI( SBotServer * psBotData, DWORD dwNow, DWORD dwDeltaMs );
+
+	void										TryInviteNearbyPlayer( SBotServer * psBotData, DWORD dwNow );
+
+	void										SendPartyUpdateToOwner( User * pcUser );
+
+	void										SendPartyDataToOwner( User * pcUser );
+
+	void										SyncAllBotParties( DWORD dwNow );
+
+	void										ReindexOwnerCompanions( DWORD dwOwnerID );
+
+	void										UpdateRoamAI( SBotServer * psBotData, DWORD dwNow, DWORD dwDeltaMs );
+
+	void										UpdateHunterAI( SBotServer * psBotData, DWORD dwNow, DWORD dwDeltaMs );
 
 	void										UpdateShopAI( SBotServer * psBotData, DWORD dwNow );
 
-	void										UpdateLeavingAI( SBotServer * psBotData, DWORD dwNow );
+	void										UpdateLeavingAI( SBotServer * psBotData, DWORD dwNow, DWORD dwDeltaMs );
 
-	void										UpdateCompanionAI( SBotServer * psBotData, DWORD dwNow );
+	void										UpdateCompanionAI( SBotServer * psBotData, DWORD dwNow, DWORD dwDeltaMs );
 
 	void										SnapBotToGround( SBotServer * psBotData );
 
-	void										SendBotStatusToNearby( SBotServer * psBotData );
+	BOOL										FindWalkableRawSpot( int iMapID, int iRefY, int iAnchorX, int iAnchorZ, int & outX, int & outY, int & outZ, int iMaxHeightDiff = 0x7000 ) const;
+
+	BOOL										HasPermanentPriestessNear( int iMapID, int iX, int iZ, double dRadius ) const;
+
+	int											CountPermanentPriestessesInMap( int iMapID ) const;
+
+	void										SpawnPermanentPriestess( int iMapID, int iX, int iY, int iZ, int iLevel, const char * pszBaseName );
+
+	void										EnsurePermanentPriestessesForMap( int iMapID, int iPlayerX, int iPlayerY, int iPlayerZ, int iBaseLv );
+
+	void										ProcessPendingTownSpawns( DWORD dwNow );
+
+	void										ReturnBotHome( SBotServer * psBotData );
+
+	void										SendBotEffectToPlayer( User * pcUser, SBotServer * psBotData );
+
+	void										SendBotStatusToNearby( SBotServer * psBotData, DWORD dwNow );
 
 public:
 	CBotServerHandler();
@@ -159,6 +241,22 @@ public:
 	BOOL										JoinBotTeam( User * pcUser, const char * pszCharName );
 
 	BOOL										LeaveBotTeam( User * pcUser, const char * pszCharName );
+
+	BOOL										AcceptBotInvite( User * pcUser );
+
+	BOOL										DeclineBotInvite( User * pcUser );
+
+	BOOL										HandleNativePartyJoin( User * pcUser, int iBotObjectID );
+
+	BOOL										HandleNativePartyAccept( User * pcUser, struct PacketRequestParty * psPacket );
+
+	BOOL										HandleNativePartyInviteBot( User * pcUser, struct PacketRequestParty * psPacket );
+
+	BOOL										HandleNativePartyAction( User * pcUser, struct PacketActionParty * psPacket );
+
+	int											AllocateGroupID() { return iNextGroupID++; }
+
+	void										AssignSquadGroup( int iGroupID, const char * pszLeader, const char * pszMember1, const char * pszMember2 );
 
 	void										SetAutoWorldEnabled( BOOL bEnabled );
 

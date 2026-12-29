@@ -21,6 +21,8 @@ void CPartyHandler::HandlePacket( PacketUpdateParty * psPacket )
 		//Setting Party Data
 		ZeroMemory( &sPartyData, sizeof(CPartyData) );
 		sPartyData.iMembersCount = (int)psPacket->cMembersCount;
+		if( sPartyData.iMembersCount > MAX_PARTY_MEMBERS )
+			sPartyData.iMembersCount = MAX_PARTY_MEMBERS;
 		sPartyData.eMode = (EPartyMode)psPacket->cPartyMode;
 
 		//Deleted Party
@@ -31,7 +33,7 @@ void CPartyHandler::HandlePacket( PacketUpdateParty * psPacket )
 		}
 
 		//Add Party Members to Party Data
-		for( char i = 0; i < psPacket->cMembersCount; i++ )
+		for( int i = 0; i < sPartyData.iMembersCount; i++ )
 			CopyMemory( &sPartyData.saMembers[i], &psPacket->saMembers[i], sizeof(PartyMember) );
 
 		//Party it's in a Raid
@@ -63,10 +65,10 @@ void CPartyHandler::HandlePacket( PacketRequestParty * psPacket )
 {
 	if( psPacket )
 	{
+		CopyMemory( &sPacketRequestParty, psPacket, sizeof(PacketRequestParty) );
+
 		if( psPacket->eState == PARTYSTATE_Success || psPacket->eState == PARTYSTATE_RequestInvite )
 			pcPartyWindow->ShowPartyNotification( psPacket->szCharacterName, psPacket->eState == PARTYSTATE_Success ? 1 : 2 );
-
-		CopyMemory( &sPacketRequestParty, psPacket, sizeof(PacketRequestParty) );
 	}
 }
 
@@ -111,7 +113,10 @@ void CPartyHandler::ProcessPacket( PacketJoinParty * psPacket )
 {
 	psPacket->iLength = sizeof( PacketJoinParty );
 	psPacket->iHeader = PKTHDR_JoinParty;
-	SENDPACKETG( psPacket );
+	psPacket->iEncKeyIndex = 0;
+	psPacket->iEncrypted = 0;
+	if( !SOCKETG || !SENDPACKETG( psPacket ) )
+		CHATBOX->AddMessage( "> [Party] Error: no se pudo enviar solicitud para unirse al servidor.", CHATCOLOR_Error );
 
 	ZeroMemory( &sPacketRequestParty, sizeof(PacketRequestParty) );
 }
@@ -129,9 +134,13 @@ void CPartyHandler::ProcessPacket( PacketRequestParty * psPacket )
 {
 	psPacket->iLength = sizeof( PacketRequestParty );
 	psPacket->iHeader = PKTHDR_RequestParty;
-	SENDPACKETG( psPacket );
+	psPacket->iEncKeyIndex = 0;
+	psPacket->iEncrypted = 0;
+	if( !SOCKETG || !SENDPACKETG( psPacket ) )
+		CHATBOX->AddMessage( "> [Party] Error: no se pudo enviar invitacion de party al servidor.", CHATCOLOR_Error );
 
-	ZeroMemory( &sPacketRequestParty, sizeof(PacketRequestParty) );
+	if( psPacket->eState != PARTYSTATE_None )
+		ZeroMemory( &sPacketRequestParty, sizeof(PacketRequestParty) );
 }
 
 void CPartyHandler::ProcessPacket( PacketRequestRaid * psPacket )
@@ -227,6 +236,7 @@ void CPartyHandler::AcceptPartyRequest()
 void CPartyHandler::JoinPartyRequest()
 {
 	PacketJoinParty p;
+	ZeroMemory( &p, sizeof( PacketJoinParty ) );
 	p.iID = sPacketRequestParty.iID;
 	ProcessPacket( &p );
 }
