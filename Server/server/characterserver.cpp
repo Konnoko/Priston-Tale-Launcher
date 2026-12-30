@@ -1478,6 +1478,13 @@ void CharacterServer::SQLLoadUserEffectTitleAndRanking ( User * pcUser )
 						{
 							pcDB->GetData ( 1, PARAMTYPE_String, pcUser->szTitle, 25 );
 							pcDB->GetData ( 2, PARAMTYPE_Short, &pcUser->sTitleRarity );
+							if ( STRINGCOMPAREI ( pcUser->szTitle, "Bearer of Eternal Flame" ) &&
+								 pcUser->pcUserData &&
+								 pcUser->pcUserData->sCharacterData.iClass != CHARACTERCLASS_Priestess )
+							{
+								pcUser->szTitle[0] = '\0';
+								pcUser->sTitleRarity = 0;
+							}
 						}
 					}
 				}
@@ -1629,6 +1636,18 @@ void CharacterServer::SetTitle ( User * pcUser, int iTitleID )
 			{
 				pcDB->GetData ( 1, PARAMTYPE_String, pcUser->szTitle, 25 );
 				pcDB->GetData ( 2, PARAMTYPE_Short, &pcUser->sTitleRarity );
+
+				if ( STRINGCOMPAREI ( pcUser->szTitle, "Bearer of Eternal Flame" ) &&
+					 pcUser->pcUserData &&
+					 pcUser->pcUserData->sCharacterData.iClass != CHARACTERCLASS_Priestess )
+				{
+					pcUser->szTitle[0] = '\0';
+					pcUser->sTitleRarity = 0;
+					CHATSERVER->SendChat ( pcUser, EChatColor::CHATCOLOR_Error, "> Only Priestesses can wear the title 'Bearer of Eternal Flame'." );
+					pcDB->Close ();
+					SyncUserEffectToUser ( pcUser );
+					return;
+				}
 
 				CHATSERVER->SendChatEx ( pcUser, EChatColor::CHATCOLOR_Normal, "Current Title: %s", pcUser->szTitle );
 

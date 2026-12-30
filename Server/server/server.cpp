@@ -1289,6 +1289,81 @@ void Server::ProcessLauncherCommands()
 		}
 	}
 
+	// 1b. Deliver any queued gold waiting for offline players (pending_gold.txt)
+	if ( USERSERVER->uUsersInGame > 0 )
+	{
+		FILE * fpQ = NULL;
+		if ( fopen_s( &fpQ, "pending_gold.txt", "rb" ) == 0 && fpQ )
+		{
+			std::string qContent;
+			char qBuf[512];
+			size_t qRead = 0;
+			while ( ( qRead = fread( qBuf, 1, sizeof( qBuf ), fpQ ) ) > 0 )
+				qContent.append( qBuf, qRead );
+			fclose( fpQ );
+
+			std::string remaining;
+			size_t qPos = 0;
+			while ( qPos < qContent.size() )
+			{
+				size_t qNl = qContent.find( '\n', qPos );
+				std::string qLine = ( qNl == std::string::npos ) ? qContent.substr( qPos ) : qContent.substr( qPos, qNl - qPos );
+				qPos = ( qNl == std::string::npos ) ? qContent.size() : ( qNl + 1 );
+				while ( !qLine.empty() && ( qLine.back() == '\r' || qLine.back() == ' ' || qLine.back() == '\t' ) )
+					qLine.pop_back();
+				if ( qLine.empty() )
+					continue;
+				size_t qSep = qLine.find( '|' );
+				if ( qSep == std::string::npos )
+					continue;
+				std::string qName = qLine.substr( 0, qSep );
+				int qAmt = atoi( qLine.substr( qSep + 1 ).c_str() );
+				if ( qName.empty() || qAmt == 0 )
+					continue;
+
+				bool qSent = false;
+				for ( UINT i = 0; i < USERSERVER->uUsersInGame; i++ )
+				{
+					User * pcUser = USERSERVER->pcaUserInGame[i];
+					if ( !pcUser || !pcUser->pcUserData )
+						continue;
+					UserData * ud = pcUser->pcUserData;
+					if ( ud->sCharacterData.szName[0] == 0 )
+						continue;
+					if ( STRINGCOMPAREI( ud->sCharacterData.szName, qName.c_str() ) )
+					{
+						CHARACTERSERVER->GiveGOLD( pcUser, qAmt, WHEREID_GiveMoney );
+						CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Global, "Launcher> Recibiste %+d Gold pendiente en tu inventario!", qAmt );
+						INFO( "Launcher> Pending gold (%+d) entregado a '%s'", qAmt, qName.c_str() );
+						qSent = true;
+						break;
+					}
+				}
+				if ( !qSent )
+				{
+					remaining += qName;
+					remaining += '|';
+					remaining += std::to_string( qAmt );
+					remaining += '\n';
+				}
+			}
+
+			if ( remaining.empty() )
+			{
+				DeleteFileA( "pending_gold.txt" );
+			}
+			else if ( remaining != qContent )
+			{
+				FILE * fpW = NULL;
+				if ( fopen_s( &fpW, "pending_gold.txt", "wb" ) == 0 && fpW )
+				{
+					fwrite( remaining.data(), 1, remaining.size(), fpW );
+					fclose( fpW );
+				}
+			}
+		}
+	}
+
 	// 2. Process any queued command written by the launcher
 	FILE * fpIn = NULL;
 	if ( fopen_s( &fpIn, "launcher_cmd.txt", "rb" ) != 0 || !fpIn )
@@ -1465,6 +1540,47 @@ void Server::ProcessLauncherCommands()
 				EVENT_REDUCE_DAMAGEMON_LIVE = bVal;
 			}
 			INFO( "Launcher> Live setting applied: %s = %d", k.c_str(), val );
+		}
+		else if ( _stricmp( cmd.c_str(), "ADD_GOLD" ) == 0 && parts.size() >= 3 )
+		{
+			std::string target = parts[1];
+			long long llAmount = _atoi64( parts[2].c_str() );
+			if ( llAmount > 2000000000LL ) llAmount = 2000000000LL;
+			if ( llAmount < -2000000000LL ) llAmount = -2000000000LL;
+			int amount = (int)llAmount;
+			if ( amount != 0 )
+			{
+				int delivered = 0;
+				for ( UINT i = 0; i < USERSERVER->uUsersInGame; i++ )
+				{
+					User * pcUser = USERSERVER->pcaUserInGame[i];
+					if ( !pcUser || !pcUser->pcUserData )
+						continue;
+					UserData * ud = pcUser->pcUserData;
+					if ( ud->sCharacterData.szName[0] == 0 )
+						continue;
+					if ( target == "*" || STRINGCOMPAREI( ud->sCharacterData.szName, target.c_str() ) )
+					{
+						CHARACTERSERVER->GiveGOLD( pcUser, amount, WHEREID_GiveMoney );
+						CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Global, "Launcher> Recibiste %+d Gold en tu inventario!", amount );
+						delivered++;
+					}
+				}
+				if ( delivered == 0 && target != "*" )
+				{
+					FILE * fpPend = NULL;
+					if ( fopen_s( &fpPend, "pending_gold.txt", "ab" ) == 0 && fpPend )
+					{
+						fprintf( fpPend, "%s|%d\n", target.c_str(), amount );
+						fclose( fpPend );
+					}
+					INFO( "Launcher> ADD_GOLD (%+d) en cola para '%s' (offline)", amount, target.c_str() );
+				}
+				else
+				{
+					INFO( "Launcher> ADD_GOLD (%+d) entregado a %d jugador(es) ('%s')", amount, delivered, target.c_str() );
+				}
+			}
 		}
 	}
 }

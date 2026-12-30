@@ -2,6 +2,9 @@
 #include "BotServerHandler.h"
 #include <cmath>
 
+extern ItemData * pAllocItemTable;
+extern UINT iTableItemCompressPosition;
+
 namespace
 {
 	static const char * k_aszBotChatLines[] =
@@ -160,6 +163,131 @@ namespace
 
 	static const char * k_pszEternalFlameTitle = "Bearer of Eternal Flame";
 
+	static const char * k_aszBearerDialogLines[] =
+	{
+		"The Eternal Flame burns softly... will you carry it with me?",
+		"Traveler, a Priestess's light shines brightest beside a brave ally.",
+		"Care to walk together? My prayers and wand are yours.",
+		"Monsters grow restless nearby. Invite me to your party if you need healing.",
+		"I have been waiting here by the Flame for someone courageous.",
+		"May the sacred light guide your blade. Need a healer at your side?",
+		"Even the brightest ember fades alone. Shall we travel together?",
+		"Invite me whenever you are ready - I will watch over your spirit and health.",
+		"The wind carries whispers of danger. Let us face it together.",
+		"Still resting? Say the word and the Eternal Flame joins your path.",
+		"My healing grace is ready whenever you call upon me, adventurer.",
+		"A quiet moment before the storm... invite me to your party anytime."
+	};
+
+	static const int k_iBearerDialogLineCount = (int)(sizeof( k_aszBearerDialogLines ) / sizeof( k_aszBearerDialogLines[0] ));
+
+	static BOOL IsEternalFlameTitle( const char * pszTitle )
+	{
+		return (pszTitle && STRINGCOMPAREI( pszTitle, k_pszEternalFlameTitle ));
+	}
+
+	static ECharacterRank GetRankForLevel( int iLevel )
+	{
+		if ( iLevel >= 80 ) return CHARACTERRANK_Rank5;
+		if ( iLevel >= 60 ) return CHARACTERRANK_Rank4;
+		if ( iLevel >= 40 ) return CHARACTERRANK_Rank3;
+		if ( iLevel >= 20 ) return CHARACTERRANK_Rank2;
+		return CHARACTERRANK_Rank1;
+	}
+
+	static const char * GetGearTierName( EBotGearTier eTier )
+	{
+		switch ( eTier )
+		{
+			case BOTGEAR_Low:  return "Low";
+			case BOTGEAR_High: return "High";
+			default:           return "Medium";
+		}
+	}
+
+	static const char * GetClassBodyPrefix( ECharacterClass eClass )
+	{
+		switch ( eClass )
+		{
+			case CHARACTERCLASS_Fighter:     return "Cb";
+			case CHARACTERCLASS_Mechanician: return "Ca";
+			case CHARACTERCLASS_Archer:      return "Cd";
+			case CHARACTERCLASS_Pikeman:     return "Cc";
+			case CHARACTERCLASS_Atalanta:    return "Cmb";
+			case CHARACTERCLASS_Knight:      return "Cma";
+			case CHARACTERCLASS_Magician:    return "Cmd";
+			case CHARACTERCLASS_Priestess:   return "Cmc";
+			case CHARACTERCLASS_Assassin:    return "Ce";
+			case CHARACTERCLASS_Shaman:      return "Cme";
+			default:                         return "Cb";
+		}
+	}
+
+	static const char * GetClassHeadModel( ECharacterClass eClass )
+	{
+		switch ( eClass )
+		{
+			case CHARACTERCLASS_Fighter:     return "char\\tmABCD\\Tmh-B01.inf";
+			case CHARACTERCLASS_Mechanician: return "char\\tmABCD\\Tmh-A01.inf";
+			case CHARACTERCLASS_Archer:      return "char\\tmABCD\\Tfh-D01.inf";
+			case CHARACTERCLASS_Pikeman:     return "char\\tmABCD\\Tmh-C01.inf";
+			case CHARACTERCLASS_Atalanta:    return "char\\tmABCD\\Mfh-B01.inf";
+			case CHARACTERCLASS_Knight:      return "char\\tmABCD\\Mmh-A01.inf";
+			case CHARACTERCLASS_Magician:    return "char\\tmABCD\\Mmh-D01.inf";
+			case CHARACTERCLASS_Priestess:   return "char\\tmABCD\\Mfh-C01.inf";
+			case CHARACTERCLASS_Assassin:    return "char\\tmABCD\\Tfh-E01.inf";
+			case CHARACTERCLASS_Shaman:      return "char\\tmABCD\\Mmh-E01.inf";
+			default:                         return "char\\tmABCD\\Tmh-B01.inf";
+		}
+	}
+
+	static int FindItemPosByTypeAndLevel( EItemType eType, int iTargetLv, int iMaxLv, BOOL bPreferOneHand = FALSE )
+	{
+		if ( !pAllocItemTable || !ITEMSERVER || iTableItemCompressPosition == 0 )
+			return -1;
+
+		int iBestPos = -1;
+		int iBestDiff = 0x7FFFFFFF;
+		int iFallbackPos = -1;
+		int iFallbackLv = 0x7FFFFFFF;
+
+		for ( UINT u = 0; u < iTableItemCompressPosition; u++ )
+		{
+			ItemData & it = pAllocItemTable[u];
+			if ( it.sBaseItemID.ToItemType() != eType )
+				continue;
+
+			if ( bPreferOneHand && (it.iItemSlotFlag == ITEMSLOTFLAG_LeftRightHand) )
+				continue;
+
+			DefinitionItem * psDef = ITEMSERVER->FindItemDefByCode( it.sBaseItemID.ToItemID() );
+			int iLv = psDef ? psDef->sItem.iLevel : 1;
+			if ( iLv <= 0 ) iLv = 1;
+
+			if ( iLv < iFallbackLv )
+			{
+				iFallbackLv = iLv;
+				iFallbackPos = (int)u;
+			}
+
+			if ( iLv <= iMaxLv )
+			{
+				int iDiff = abs( iLv - iTargetLv );
+				if ( iDiff < iBestDiff || (iDiff == iBestDiff && iLv > iTargetLv) )
+				{
+					iBestDiff = iDiff;
+					iBestPos = (int)u;
+				}
+			}
+		}
+
+		if ( iBestPos >= 0 )
+			return iBestPos;
+		if ( bPreferOneHand )
+			return FindItemPosByTypeAndLevel( eType, iTargetLv, iMaxLv, FALSE );
+		return iFallbackPos;
+	}
+
 	struct PacketBotUserEffectContainer : Packet
 	{
 		int iAmount;
@@ -178,6 +306,7 @@ CBotServerHandler::CBotServerHandler()
 	dwNextPartyInviteGlobal = 0;
 	dwNextPartyDataSync = 0;
 	iBotPartyMode = PARTYMODE_Normal;
+	iDefaultGearTier = BOTGEAR_Medium;
 	dwNextNearRevealTime = 0;
 	iPendingTownMapID = -1;
 	iPendingTownIdx = 0;
@@ -247,6 +376,201 @@ DWORD CBotServerHandler::AllocateBotObjectID()
 	return dwID;
 }
 
+void CBotServerHandler::ApplyBotStatsAndModel( SBotServer * psBotData )
+{
+	if ( !psBotData )
+		return;
+
+	int iLv = psBotData->sCharInfo.iLevel;
+	if ( iLv < 1 )   iLv = 1;
+	if ( iLv > 140 ) iLv = 140;
+	psBotData->sCharInfo.iLevel = iLv;
+	psBotData->sCharInfo.iRank = GetRankForLevel( iLv );
+
+	int iGear = psBotData->iGearTier;
+	if ( iGear < BOTGEAR_Low )  iGear = BOTGEAR_Low;
+	if ( iGear > BOTGEAR_High ) iGear = BOTGEAR_High;
+
+	float fGearMult = 1.0f;
+	int iModelOffset = 0;
+	if ( iGear == BOTGEAR_Low )       { fGearMult = 0.80f; iModelOffset = -1; }
+	else if ( iGear == BOTGEAR_High ) { fGearMult = 1.35f; iModelOffset = 1; }
+
+	if ( iLv >= 65 )      psBotData->sCharInfo.iMovementSpeed = 9;
+	else if ( iLv >= 40 ) psBotData->sCharInfo.iMovementSpeed = 8;
+	else if ( iLv >= 20 ) psBotData->sCharInfo.iMovementSpeed = 7;
+	else                  psBotData->sCharInfo.iMovementSpeed = 6;
+
+	psBotData->sCharInfo.iAttackSpeed = (iLv >= 60) ? 8 : ((iLv >= 30) ? 7 : 6);
+	psBotData->sCharInfo.iMinDamage = (int)((6 + (iLv * 2)) * fGearMult);
+	psBotData->sCharInfo.iMaxDamage = (int)((14 + (iLv * 3)) * fGearMult);
+	if ( psBotData->sCharInfo.iMinDamage < 2 ) psBotData->sCharInfo.iMinDamage = 2;
+	if ( psBotData->sCharInfo.iMaxDamage <= psBotData->sCharInfo.iMinDamage )
+		psBotData->sCharInfo.iMaxDamage = psBotData->sCharInfo.iMinDamage + 4;
+
+	int iMaxHP = (int)((200 + (iLv * 18)) * fGearMult);
+	if ( iMaxHP > 30000 ) iMaxHP = 30000;
+	BOOL bWasFull = (psBotData->sCharInfo.sHP.sMax <= 0 || psBotData->sCharInfo.sHP.sCur >= psBotData->sCharInfo.sHP.sMax);
+	psBotData->sCharInfo.sHP.sMax = (short)iMaxHP;
+	if ( bWasFull || psBotData->sCharInfo.sHP.sCur > iMaxHP )
+		psBotData->sCharInfo.sHP.sCur = (short)iMaxHP;
+
+	int iMaxMP = 220 + (iLv * 8);
+	if ( iMaxMP > 30000 ) iMaxMP = 30000;
+	psBotData->sCharInfo.sMP.sMax = (short)iMaxMP;
+	psBotData->sCharInfo.sMP.sCur = (short)iMaxMP;
+	psBotData->sCharInfo.sSP.sMax = 300;
+	psBotData->sCharInfo.sSP.sCur = 300;
+
+	int iBodyStep = 0;
+	if ( iLv >= 65 )      iBodyStep = 3;
+	else if ( iLv >= 40 ) iBodyStep = 2;
+	else if ( iLv >= 20 ) iBodyStep = 1;
+	iBodyStep += iModelOffset;
+	if ( iBodyStep < 0 ) iBodyStep = 0;
+	if ( iBodyStep > 3 ) iBodyStep = 3;
+
+	static const char * k_aszBodyTiers[4] = { "001", "004", "008", "012" };
+	ECharacterClass eClass = (ECharacterClass)psBotData->sCharInfo.iClass;
+	STRINGFORMAT( psBotData->sCharInfo.Player.szBodyModel, "char\\tmABCD\\%s%s.ini", GetClassBodyPrefix( eClass ), k_aszBodyTiers[iBodyStep] );
+	STRINGCOPY( psBotData->sCharInfo.Player.szHeadModel, GetClassHeadModel( eClass ) );
+}
+
+void CBotServerHandler::BroadcastBotUnitInfo( SBotServer * psBotData )
+{
+	if ( !psBotData || !psBotData->bValid )
+		return;
+
+	PacketGetUnitInfo sPacket;
+	ZeroMemory( &sPacket, sizeof( PacketGetUnitInfo ) );
+	sPacket.iLength = sizeof( PacketGetUnitInfo );
+	sPacket.iHeader = PKTHDR_UnitInfoQuick;
+	sPacket.dwObjectID = psBotData->dwObjectID;
+	sPacket.iX = psBotData->iX;
+	sPacket.iY = psBotData->iY;
+	sPacket.iZ = psBotData->iZ;
+	sPacket.ay = psBotData->sAngleY;
+	CopyMemory( &sPacket.sCharInfo, &psBotData->sCharInfo, sizeof( CharacterData ) );
+
+	for ( int j = 0; j < PLAYERS_MAX; j++ )
+	{
+		User * pcUser = USERDATATOUSER( &USERSDATA[j] );
+		if ( !pcUser || !pcUser->pcUserData || !pcUser->pcUserData->iID || !pcUser->IsValidAndInGame() )
+			continue;
+		BOOL bSameMap = (pcUser->pcUserData->iMapID == psBotData->iMapID || (psBotData->iMapID == MAPID_RicartenTown && Inside( pcUser->pcUserData->sPosition.iX, pcUser->pcUserData->sPosition.iZ )));
+		if ( bSameMap )
+			SENDPACKET( pcUser, &sPacket );
+	}
+}
+
+void CBotServerHandler::SanitizeBotTitle( SBotServer * psBotData )
+{
+	if ( !psBotData )
+		return;
+	if ( IsEternalFlameTitle( psBotData->szTitle ) && psBotData->sCharInfo.iClass != CHARACTERCLASS_Priestess )
+	{
+		psBotData->szTitle[0] = '\0';
+		psBotData->sTitleRarity = 0;
+	}
+}
+
+void CBotServerHandler::EquipBotGear( SBotServer * psBotData, EBotGearTier eTier )
+{
+	if ( !psBotData )
+		return;
+
+	if ( eTier < BOTGEAR_Low )  eTier = BOTGEAR_Low;
+	if ( eTier > BOTGEAR_High ) eTier = BOTGEAR_High;
+	psBotData->iGearTier = (int)eTier;
+
+	int iBotLv = psBotData->sCharInfo.iLevel > 0 ? psBotData->sCharInfo.iLevel : 1;
+	int iTargetLv = iBotLv;
+	int iMaxLv = iBotLv + 10;
+	if ( eTier == BOTGEAR_Low )
+	{
+		iTargetLv = iBotLv > 15 ? (iBotLv - 15) : 1;
+		iMaxLv = iBotLv > 10 ? (iBotLv - 5) : 10;
+	}
+	else if ( eTier == BOTGEAR_Medium )
+	{
+		iTargetLv = iBotLv > 10 ? iBotLv : 10;
+		iMaxLv = iTargetLv + 12;
+	}
+	else
+	{
+		iTargetLv = iBotLv + 20;
+		iMaxLv = iBotLv + 40;
+	}
+
+	psBotData->iPositionItemHandR = -1;
+	psBotData->iPositionItemHandL = -1;
+	psBotData->iPositionItemHandB = -1;
+
+	ECharacterClass eClass = (ECharacterClass)psBotData->sCharInfo.iClass;
+	switch ( eClass )
+	{
+		case CHARACTERCLASS_Fighter:
+			psBotData->iPositionItemHandR = FindItemPosByTypeAndLevel( ITEMTYPE_Axe, iTargetLv, iMaxLv );
+			break;
+		case CHARACTERCLASS_Mechanician:
+			psBotData->iPositionItemHandR = FindItemPosByTypeAndLevel( ITEMTYPE_Hammer, iTargetLv, iMaxLv, TRUE );
+			psBotData->iPositionItemHandL = FindItemPosByTypeAndLevel( ITEMTYPE_Shield, iTargetLv, iMaxLv );
+			break;
+		case CHARACTERCLASS_Archer:
+			psBotData->iPositionItemHandL = FindItemPosByTypeAndLevel( ITEMTYPE_Bow, iTargetLv, iMaxLv );
+			break;
+		case CHARACTERCLASS_Pikeman:
+			psBotData->iPositionItemHandR = FindItemPosByTypeAndLevel( ITEMTYPE_Scythe, iTargetLv, iMaxLv );
+			break;
+		case CHARACTERCLASS_Atalanta:
+			psBotData->iPositionItemHandR = FindItemPosByTypeAndLevel( ITEMTYPE_Javelin, iTargetLv, iMaxLv );
+			psBotData->iPositionItemHandL = FindItemPosByTypeAndLevel( ITEMTYPE_Shield, iTargetLv, iMaxLv );
+			break;
+		case CHARACTERCLASS_Knight:
+			psBotData->iPositionItemHandR = FindItemPosByTypeAndLevel( ITEMTYPE_Sword, iTargetLv, iMaxLv, TRUE );
+			psBotData->iPositionItemHandL = FindItemPosByTypeAndLevel( ITEMTYPE_Shield, iTargetLv, iMaxLv );
+			break;
+		case CHARACTERCLASS_Magician:
+		case CHARACTERCLASS_Priestess:
+			// Prefer 1H Wand + Orb so Priestess keeps crisp 1H swing & spell animations
+			psBotData->iPositionItemHandR = FindItemPosByTypeAndLevel( ITEMTYPE_Wand, iTargetLv, iMaxLv, TRUE );
+			psBotData->iPositionItemHandL = FindItemPosByTypeAndLevel( ITEMTYPE_Orb, iTargetLv, iMaxLv );
+			break;
+		case CHARACTERCLASS_Assassin:
+			psBotData->iPositionItemHandR = FindItemPosByTypeAndLevel( ITEMTYPE_Dagger, iTargetLv, iMaxLv );
+			psBotData->iPositionItemHandL = psBotData->iPositionItemHandR;
+			break;
+		case CHARACTERCLASS_Shaman:
+			psBotData->iPositionItemHandR = FindItemPosByTypeAndLevel( ITEMTYPE_Phantom, iTargetLv, iMaxLv );
+			break;
+		default:
+			break;
+	}
+
+	if ( psBotData->iPositionItemHandR < 0 && psBotData->iPositionItemHandL < 0 )
+		EquipStarterWeapon( psBotData, eClass );
+
+	ApplyBotStatsAndModel( psBotData );
+}
+
+void CBotServerHandler::ApplyBotLevelAndRank( SBotServer * psBotData, int iLevel, BOOL bReequipGear, BOOL bBroadcast )
+{
+	if ( !psBotData )
+		return;
+	if ( iLevel < 1 )   iLevel = 1;
+	if ( iLevel > 140 ) iLevel = 140;
+
+	psBotData->sCharInfo.iLevel = iLevel;
+	psBotData->sCharInfo.iRank = GetRankForLevel( iLevel );
+	if ( bReequipGear )
+		EquipBotGear( psBotData, (EBotGearTier)psBotData->iGearTier );
+	else
+		ApplyBotStatsAndModel( psBotData );
+
+	if ( bBroadcast && psBotData->bValid )
+		BroadcastBotUnitInfo( psBotData );
+}
+
 void CBotServerHandler::SetupPresetCharacter( SBotServer * psBotData, const char * pszCharName, ECharacterClass eClass, int iLevel )
 {
 	ZeroMemory( &psBotData->sCharInfo, sizeof( CharacterData ) );
@@ -256,76 +580,9 @@ void CBotServerHandler::SetupPresetCharacter( SBotServer * psBotData, const char
 	psBotData->sCharInfo.iClass = eClass;
 	psBotData->sCharInfo.iLevel = iLevel > 0 ? iLevel : 60;
 	psBotData->sCharInfo.iShadowSize = 1;
-	if ( psBotData->sCharInfo.iLevel >= 65 )      psBotData->sCharInfo.iMovementSpeed = 9;
-	else if ( psBotData->sCharInfo.iLevel >= 40 ) psBotData->sCharInfo.iMovementSpeed = 8;
-	else if ( psBotData->sCharInfo.iLevel >= 20 ) psBotData->sCharInfo.iMovementSpeed = 7;
-	else                                          psBotData->sCharInfo.iMovementSpeed = 6;
-	psBotData->sCharInfo.iAttackSpeed = 6;
-	psBotData->sCharInfo.iMinDamage = 6 + (psBotData->sCharInfo.iLevel * 2);
-	psBotData->sCharInfo.iMaxDamage = 14 + (psBotData->sCharInfo.iLevel * 3);
-	psBotData->sCharInfo.sHP.sCur = 200 + (psBotData->sCharInfo.iLevel * 18);
-	psBotData->sCharInfo.sHP.sMax = psBotData->sCharInfo.sHP.sCur;
-	psBotData->sCharInfo.sMP.sCur = 300;
-	psBotData->sCharInfo.sMP.sMax = 300;
-	psBotData->sCharInfo.sSP.sCur = 300;
-	psBotData->sCharInfo.sSP.sMax = 300;
+	psBotData->iGearTier = iDefaultGearTier;
 
-	const char * pszPrefix = "Cb";
-	const char * pszHead = "char\\tmABCD\\Tmh-B01.inf";
-
-	switch ( eClass )
-	{
-		case CHARACTERCLASS_Fighter:
-			pszPrefix = "Cb";
-			pszHead = "char\\tmABCD\\Tmh-B01.inf";
-			break;
-		case CHARACTERCLASS_Mechanician:
-			pszPrefix = "Ca";
-			pszHead = "char\\tmABCD\\Tmh-A01.inf";
-			break;
-		case CHARACTERCLASS_Archer:
-			pszPrefix = "Cd";
-			pszHead = "char\\tmABCD\\Tfh-D01.inf";
-			break;
-		case CHARACTERCLASS_Pikeman:
-			pszPrefix = "Cc";
-			pszHead = "char\\tmABCD\\Tmh-C01.inf";
-			break;
-		case CHARACTERCLASS_Atalanta:
-			pszPrefix = "Cmb";
-			pszHead = "char\\tmABCD\\Mfh-B01.inf";
-			break;
-		case CHARACTERCLASS_Knight:
-			pszPrefix = "Cma";
-			pszHead = "char\\tmABCD\\Mmh-A01.inf";
-			break;
-		case CHARACTERCLASS_Magician:
-			pszPrefix = "Cmd";
-			pszHead = "char\\tmABCD\\Mmh-D01.inf";
-			break;
-		case CHARACTERCLASS_Priestess:
-			pszPrefix = "Cmc";
-			pszHead = "char\\tmABCD\\Mfh-C01.inf";
-			break;
-		case CHARACTERCLASS_Assassin:
-			pszPrefix = "Ce";
-			pszHead = "char\\tmABCD\\Tfh-E01.inf";
-			break;
-		case CHARACTERCLASS_Shaman:
-			pszPrefix = "Cme";
-			pszHead = "char\\tmABCD\\Mmh-E01.inf";
-			break;
-		default:
-			break;
-	}
-
-	const char * pszTier = "001";
-	if ( psBotData->sCharInfo.iLevel >= 65 )      pszTier = "012";
-	else if ( psBotData->sCharInfo.iLevel >= 40 ) pszTier = "008";
-	else if ( psBotData->sCharInfo.iLevel >= 20 ) pszTier = "004";
-
-	STRINGFORMAT( psBotData->sCharInfo.Player.szBodyModel, "char\\tmABCD\\%s%s.ini", pszPrefix, pszTier );
-	STRINGCOPY( psBotData->sCharInfo.Player.szHeadModel, pszHead );
+	ApplyBotStatsAndModel( psBotData );
 }
 
 void CBotServerHandler::EquipStarterWeapon( SBotServer * psBotData, ECharacterClass eClass )
@@ -676,7 +933,12 @@ short CBotServerHandler::PickClassSkill( ECharacterClass eClass, int iLevel, BOO
 			iSkillID = (iLevel >= 50 && (rand() % 2) == 0) ? MagicianSkill::Meteorite : MagicianSkill::FireBall;
 			break;
 		case CHARACTERCLASS_Priestess:
-			iSkillID = (iLevel >= 25 && (rand() % 2) == 0) ? PriestessSkill::DivineLightning : PriestessSkill::HolyBolt;
+			if ( iLevel >= 40 && (rand() % 2) == 0 )
+				iSkillID = PriestessSkill::DivineLightning;
+			else if ( iLevel >= 20 && (rand() % 3) == 0 )
+				iSkillID = PriestessSkill::MultiSpark;
+			else
+				iSkillID = PriestessSkill::HolyBolt;
 			break;
 		case CHARACTERCLASS_Assassin:
 			iSkillID = (iLevel >= 40 && (rand() % 2) == 0) ? AssassinSkill::GustSlash : AssassinSkill::Stinger;
@@ -708,6 +970,7 @@ void CBotServerHandler::TryHealSelfOrParty( SBotServer * psBotData, DWORD dwNow 
 		if ( psBotData->sCharInfo.iClass == CHARACTERCLASS_Priestess )
 		{
 			psBotData->sActiveSkillCode = PickClassSkill( CHARACTERCLASS_Priestess, psBotData->sCharInfo.iLevel, TRUE );
+			psBotData->dwAttackTargetSerial = psBotData->dwObjectID;
 			psBotData->dwSkillAnimUntil = dwNow + 700;
 			psBotData->sAttackSeq++;
 		}
@@ -738,10 +1001,11 @@ void CBotServerHandler::TryHealSelfOrParty( SBotServer * psBotData, DWORD dwNow 
 			SENDPACKET( pcOwner, &sHealPacket );
 
 			psBotData->sActiveSkillCode = PickClassSkill( CHARACTERCLASS_Priestess, psBotData->sCharInfo.iLevel, TRUE );
+			psBotData->dwAttackTargetSerial = (DWORD)pcOwner->iID;
 			psBotData->dwSkillAnimUntil = dwNow + 750;
 			psBotData->sAttackSeq++;
 			psBotData->dwNextHealTime = dwNow + 5500;
-			STRINGCOPY( psBotData->szTextSay, "Curando!" );
+			STRINGCOPY( psBotData->szTextSay, psBotData->bPermanent ? "Healing you! May the Flame protect you." : "Curando!" );
 			psBotData->bSay = TRUE;
 			return;
 		}
@@ -760,6 +1024,7 @@ void CBotServerHandler::TryHealSelfOrParty( SBotServer * psBotData, DWORD dwNow 
 				iNewHP = pAlly->sCharInfo.sHP.sMax;
 			pAlly->sCharInfo.sHP.sCur = (short)iNewHP;
 			psBotData->sActiveSkillCode = PickClassSkill( CHARACTERCLASS_Priestess, psBotData->sCharInfo.iLevel, TRUE );
+			psBotData->dwAttackTargetSerial = pAlly->dwObjectID;
 			psBotData->dwSkillAnimUntil = dwNow + 700;
 			psBotData->sAttackSeq++;
 			psBotData->dwNextHealTime = dwNow + 5000;
@@ -998,6 +1263,7 @@ void CBotServerHandler::UpdateHunterAI( SBotServer * psBotData, DWORD dwNow, DWO
 	}
 	psBotData->bAttacking = FALSE;
 	psBotData->sActiveSkillCode = -1;
+	psBotData->dwAttackTargetSerial = 0;
 
 	UnitData * pcTarget = NULL;
 
@@ -1060,8 +1326,9 @@ void CBotServerHandler::UpdateHunterAI( SBotServer * psBotData, DWORD dwNow, DWO
 
 		if ( dwNow >= psBotData->dwNextAttackTime )
 		{
-			psBotData->dwNextAttackTime = dwNow + 1200 + (rand() % 350);
+			psBotData->dwNextAttackTime = dwNow + 1150 + (rand() % 300);
 			psBotData->bAttacking = TRUE;
+			psBotData->dwAttackTargetSerial = (DWORD)pcTarget->iID;
 			psBotData->sAttackSeq++;
 
 			int iMin = psBotData->sCharInfo.iMinDamage;
@@ -1069,20 +1336,23 @@ void CBotServerHandler::UpdateHunterAI( SBotServer * psBotData, DWORD dwNow, DWO
 			int iDmg = iMin + (iMax > iMin ? (rand() % (iMax - iMin + 1)) : 0);
 			if ( iDmg < 1 ) iDmg = 1;
 
+			BOOL bIsCaster = (psBotData->sCharInfo.iClass == CHARACTERCLASS_Priestess ||
+							  psBotData->sCharInfo.iClass == CHARACTERCLASS_Magician ||
+							  psBotData->sCharInfo.iClass == CHARACTERCLASS_Shaman);
 			BOOL bUseSkill = (dwNow >= psBotData->dwNextSkillTime);
 			short sSkillCode = bUseSkill ? PickClassSkill( (ECharacterClass)psBotData->sCharInfo.iClass, psBotData->sCharInfo.iLevel, FALSE ) : -1;
 			if ( bUseSkill && sSkillCode >= 0 )
 			{
-				psBotData->dwNextSkillTime = dwNow + 4000 + (rand() % 2500);
-				psBotData->dwSkillAnimUntil = dwNow + 750;
-				psBotData->dwAttackAnimUntil = dwNow + 750;
+				psBotData->dwNextSkillTime = dwNow + (bIsCaster ? (1800 + (rand() % 900)) : (3500 + (rand() % 2000)));
+				psBotData->dwSkillAnimUntil = dwNow + 780;
+				psBotData->dwAttackAnimUntil = dwNow + 780;
 				psBotData->sActiveSkillCode = sSkillCode;
 				iDmg = (int)(iDmg * 1.45);
 			}
 			else
 			{
 				psBotData->dwSkillAnimUntil = 0;
-				psBotData->dwAttackAnimUntil = dwNow + 650;
+				psBotData->dwAttackAnimUntil = dwNow + 680;
 				psBotData->sActiveSkillCode = -1;
 			}
 
@@ -1302,7 +1572,9 @@ BOOL CBotServerHandler::JoinBotTeam( User * pcUser, const char * pszCharName )
 	psBot->iGroupSlot = iCurrentTeam;
 	psBot->dwNextHealTime = TICKCOUNT + 1000;
 	psBot->bAutoAI = TRUE;
-	STRINGCOPY( psBot->szTextSay, "Voy contigo, lider!" );
+	if ( psBot->bPermanent && pcUser->pcUserData->sCharacterData.iLevel > 0 )
+		ApplyBotLevelAndRank( psBot, pcUser->pcUserData->sCharacterData.iLevel, TRUE, TRUE );
+	STRINGCOPY( psBot->szTextSay, psBot->bPermanent ? "The Eternal Flame walks with you!" : "Voy contigo, lider!" );
 	psBot->bSay = TRUE;
 	SendPartyUpdateToOwner( pcUser );
 	CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Global, "> %s se unio a tu party! Ahora eres el lider.", psBot->sCharInfo.szName );
@@ -1479,6 +1751,8 @@ BOOL CBotServerHandler::HandleNativePartyJoin( User * pcUser, int iBotObjectID )
 			p->iGroupSlot = iCurrent;
 			p->dwNextHealTime = dwNow + 1000;
 			p->bAutoAI = TRUE;
+			if ( p->bPermanent && pcUser->pcUserData->sCharacterData.iLevel > 0 )
+				ApplyBotLevelAndRank( p, pcUser->pcUserData->sCharacterData.iLevel, TRUE, TRUE );
 			iCurrent++;
 			iJoined++;
 		}
@@ -1562,6 +1836,8 @@ BOOL CBotServerHandler::HandleNativePartyInviteBot( User * pcUser, PacketRequest
 	SendPartyUpdateToOwner( pcUser );
 	if ( psBot->bPermanent )
 	{
+		if ( pcUser->pcUserData->sCharacterData.iLevel > 0 )
+			ApplyBotLevelAndRank( psBot, pcUser->pcUserData->sCharacterData.iLevel, TRUE, TRUE );
 		STRINGCOPY( psBot->szTextSay, "The Eternal Flame walks with you!" );
 		CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Global, "> %s <%s> se unio a tu party!", psBot->sCharInfo.szName, psBot->szTitle );
 	}
@@ -1711,13 +1987,19 @@ void CBotServerHandler::ReturnBotHome( SBotServer * psBotData )
 	psBotData->sCharInfo.sHP.sCur = psBotData->sCharInfo.sHP.sMax;
 	psBotData->dwNextEffectSyncTime = 0;
 	psBotData->bWasNearPlayer = FALSE;
+	psBotData->bWasNearDialog = FALSE;
+	psBotData->dwAttackTargetSerial = 0;
+	psBotData->dwNextDialogTime = TICKCOUNT + 6000;
 	STRINGCOPY( psBotData->szTextSay, "I return to watch over the Flame." );
 	psBotData->bSay = TRUE;
 }
 
 void CBotServerHandler::SendBotEffectToPlayer( User * pcUser, SBotServer * psBotData )
 {
-	if ( !pcUser || !pcUser->pcUserData || !psBotData || psBotData->sTitleRarity == 0 || psBotData->szTitle[0] == '\0' )
+	if ( !pcUser || !pcUser->pcUserData || !psBotData )
+		return;
+	SanitizeBotTitle( psBotData );
+	if ( psBotData->sTitleRarity == 0 || psBotData->szTitle[0] == '\0' )
 		return;
 	PacketBotUserEffectContainer sContainer;
 	ZeroMemory( &sContainer, sizeof( PacketBotUserEffectContainer ) );
@@ -1791,7 +2073,8 @@ void CBotServerHandler::SendBotStatusToNearby( SBotServer * psBotData, DWORD dwN
 	sPacketGroup.sPlayBuffData.sPlayBuff.sStickItems[1] = (short)psBotData->iPositionItemHandL;
 	sPacketGroup.sPlayBuffData.sPlayBuff.sStickItems[2] = (short)psBotData->iPositionItemHandR;
 	sPacketGroup.sPlayBuffData.sPlayBuff.sStickItems[3] = bCastingSkill ? psBotData->sActiveSkillCode : (short)-1;
-	sPacketGroup.sPlayBuffData.sPlayBuff.dwTargetSerial = (!bWaitBearer && psBotData->bAttacking) ? psBotData->dwTargetMonsterID : 0;
+	DWORD dwSerialOut = psBotData->dwAttackTargetSerial ? psBotData->dwAttackTargetSerial : psBotData->dwTargetMonsterID;
+	sPacketGroup.sPlayBuffData.sPlayBuff.dwTargetSerial = (!bWaitBearer && (psBotData->bAttacking || bCastingSkill)) ? dwSerialOut : 0;
 
 	BOOL bSendEffect = (psBotData->sTitleRarity != 0 && psBotData->szTitle[0] != '\0' && dwNow >= psBotData->dwNextEffectSyncTime);
 	if ( bSendEffect )
@@ -1913,7 +2196,7 @@ BOOL CBotServerHandler::CreateBotPreset( const char * pszCharName, ECharacterCla
 	psBotData->iPrevY			= psBotData->iY;
 	psBotData->iTargetY		= psBotData->iY;
 	psBotData->iRoamRadius		= iRoamRadius;
-	EquipStarterWeapon( psBotData, eClass );
+	EquipBotGear( psBotData, (EBotGearTier)iDefaultGearTier );
 	psBotData->bMoving			= FALSE;
 	psBotData->bRunning			= FALSE;
 	psBotData->bAttacking		= FALSE;
@@ -2534,7 +2817,7 @@ void CBotServerHandler::SpawnPermanentPriestess( int iMapID, int iX, int iY, int
 		iSuffix++;
 	}
 
-	int iLv = iLevel < 45 ? 45 : iLevel;
+	int iLv = iLevel > 0 ? iLevel : 1;
 	if ( !CreateBotPreset( szName, CHARACTERCLASS_Priestess, iLv, iX, iY, iZ, iMapID, 0, BOTMODE_AFK, NULL ) )
 		return;
 
@@ -2547,10 +2830,23 @@ void CBotServerHandler::SpawnPermanentPriestess( int iMapID, int iX, int iY, int
 		p->iHomeX = p->iX;
 		p->iHomeY = p->iY;
 		p->iHomeZ = p->iZ;
-		STRINGCOPY( p->szTitle, k_pszEternalFlameTitle );
-		p->sTitleRarity = 5; // Orange flame color (UIMessageBallon.cpp)
+		p->iGearTier = BOTGEAR_Medium;
+		EquipBotGear( p, BOTGEAR_Medium );
+		if ( p->sCharInfo.iClass == CHARACTERCLASS_Priestess )
+		{
+			STRINGCOPY( p->szTitle, k_pszEternalFlameTitle );
+			p->sTitleRarity = 5; // Orange flame color (UIMessageBallon.cpp)
+		}
+		else
+		{
+			p->szTitle[0] = '\0';
+			p->sTitleRarity = 0;
+		}
 		p->sPlayerAuraId = 0; // Keep 0 so towns stay smooth without particle lag
 		p->dwNextEffectSyncTime = TICKCOUNT + 400;
+		p->dwNextDialogTime = TICKCOUNT + 3000;
+		p->dwNextLevelSyncTime = TICKCOUNT + 2000;
+		p->bWasNearDialog = FALSE;
 		p->dwNextHealTime = TICKCOUNT + 1000;
 		p->sAngleY = 0;
 	}
@@ -2569,7 +2865,7 @@ void CBotServerHandler::EnsurePermanentPriestessesForMap( int iMapID, int iPlaye
 		return;
 	}
 
-	int iLv = iBaseLv + 5;
+	int iLv = iBaseLv > 0 ? iBaseLv : 1;
 
 	// 1) Spawn at real MapGame.cpp town/exit/TP anchors for this map
 	for ( int k = 0; k < _countof( k_asPriestessAnchors ) && iCurrent < iMaxPerMap; k++ )
@@ -2722,7 +3018,7 @@ void CBotServerHandler::PopulateWorldForPlayers( DWORD dwNow )
 		// Always ensure permanent Bearer of Eternal Flame Priestess exists near town/exit/combat TP
 		if ( IsValidMapPosition( iMapID, iX, iY, iZ ) && !baPriestessSpawned[iMapID] )
 		{
-			int iPriestLv = GetZoneRecommendedLevel( iMapID, pcUser->pcUserData->sCharacterData.iLevel );
+			int iPriestLv = pcUser->pcUserData->sCharacterData.iLevel > 0 ? pcUser->pcUserData->sCharacterData.iLevel : 1;
 			EnsurePermanentPriestessesForMap( iMapID, iX, iY, iZ, iPriestLv );
 		}
 
@@ -2829,6 +3125,161 @@ void CBotServerHandler::SetAutoWorldEnabled( BOOL bEnabled )
 	}
 }
 
+void CBotServerHandler::UpdatePermanentPriestessProximity( SBotServer * psBotData, DWORD dwNow )
+{
+	if ( !psBotData || !psBotData->bPermanent || psBotData->eMode != BOTMODE_AFK || psBotData->dwOwnerID != 0 )
+		return;
+	if ( psBotData->sCharInfo.iClass != CHARACTERCLASS_Priestess )
+	{
+		SanitizeBotTitle( psBotData );
+		return;
+	}
+
+	User * pcClosest = NULL;
+	double dBestDistSq = 1e30;
+
+	for ( int j = 0; j < PLAYERS_MAX; j++ )
+	{
+		User * pcU = USERDATATOUSER( &USERSDATA[j] );
+		if ( !pcU || !pcU->pcUserData || !pcU->pcUserData->iID || !pcU->IsValidAndInGame() )
+			continue;
+		if ( pcU->pcUserData->iMapID != psBotData->iMapID )
+			continue;
+		double dDX = (double)(pcU->pcUserData->sPosition.iX - psBotData->iX);
+		double dDZ = (double)(pcU->pcUserData->sPosition.iZ - psBotData->iZ);
+		double dDistSq = dDX * dDX + dDZ * dDZ;
+		if ( dDistSq < dBestDistSq )
+		{
+			dBestDistSq = dDistSq;
+			pcClosest = pcU;
+		}
+	}
+
+	if ( !pcClosest || dBestDistSq > (115000.0 * 115000.0) )
+	{
+		psBotData->bWasNearDialog = FALSE;
+		return;
+	}
+
+	// Sync level & unlocked rank/tier to match the nearby real player
+	int iPlayerLv = pcClosest->pcUserData->sCharacterData.iLevel;
+	if ( iPlayerLv > 0 && dwNow >= psBotData->dwNextLevelSyncTime && psBotData->sCharInfo.iLevel != iPlayerLv )
+	{
+		psBotData->dwNextLevelSyncTime = dwNow + 3000;
+		ApplyBotLevelAndRank( psBotData, iPlayerLv, TRUE, TRUE );
+	}
+
+	// English proximity dialogues while waiting outside a party
+	if ( dBestDistSq <= (95000.0 * 95000.0) )
+	{
+		if ( !psBotData->bWasNearDialog || dwNow >= psBotData->dwNextDialogTime )
+		{
+			psBotData->bWasNearDialog = TRUE;
+			psBotData->dwNextDialogTime = dwNow + 22000 + (rand() % 14000);
+			STRINGCOPY( psBotData->szTextSay, k_aszBearerDialogLines[rand() % k_iBearerDialogLineCount] );
+			psBotData->bSay = TRUE;
+		}
+	}
+}
+
+BOOL CBotServerHandler::SetBotGear( User * pcUser, const char * pszTier, const char * pszTarget )
+{
+	if ( !pcUser || !pcUser->pcUserData )
+		return FALSE;
+
+	if ( !pszTier || pszTier[0] == '\0' )
+	{
+		CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Global, "> Gear actual por defecto: %s. Uso: /BotGear <low|med|high> [party|all|default|<nombre>]", GetGearTierName( (EBotGearTier)iDefaultGearTier ) );
+		return TRUE;
+	}
+
+	EBotGearTier eTier = BOTGEAR_Medium;
+	if ( STRINGCOMPAREI( pszTier, "low" ) || STRINGCOMPAREI( pszTier, "bajo" ) || STRINGCOMPAREI( pszTier, "starter" ) || STRINGCOMPAREI( pszTier, "1" ) )
+		eTier = BOTGEAR_Low;
+	else if ( STRINGCOMPAREI( pszTier, "med" ) || STRINGCOMPAREI( pszTier, "medium" ) || STRINGCOMPAREI( pszTier, "medio" ) || STRINGCOMPAREI( pszTier, "normal" ) || STRINGCOMPAREI( pszTier, "2" ) )
+		eTier = BOTGEAR_Medium;
+	else if ( STRINGCOMPAREI( pszTier, "high" ) || STRINGCOMPAREI( pszTier, "alto" ) || STRINGCOMPAREI( pszTier, "elite" ) || STRINGCOMPAREI( pszTier, "3" ) )
+		eTier = BOTGEAR_High;
+	else
+	{
+		CHATSERVER->SendChat( pcUser, CHATCOLOR_Error, "> Uso: /BotGear <low|med|high> [party|all|default|<nombre>]" );
+		return FALSE;
+	}
+
+	const char * pszMode = (pszTarget && pszTarget[0] != '\0') ? pszTarget : "party";
+	int iUpdated = 0;
+
+	if ( STRINGCOMPAREI( pszMode, "default" ) )
+	{
+		iDefaultGearTier = (int)eTier;
+		CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Global, "> Equipo por defecto de nuevos bots cambiado a: %s", GetGearTierName( eTier ) );
+		return TRUE;
+	}
+
+	if ( STRINGCOMPAREI( pszMode, "all" ) || STRINGCOMPAREI( pszMode, "todos" ) )
+	{
+		iDefaultGearTier = (int)eTier;
+		for ( int i = 0; i < _MAX_BOTSERVER; i++ )
+		{
+			SBotServer * p = &sBotData[i];
+			if ( p->bValid )
+			{
+				EquipBotGear( p, eTier );
+				BroadcastBotUnitInfo( p );
+				iUpdated++;
+			}
+		}
+		CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Global, "> Equipo de %d bot(s) y preset por defecto ajustado a: %s", iUpdated, GetGearTierName( eTier ) );
+		return TRUE;
+	}
+
+	if ( STRINGCOMPAREI( pszMode, "party" ) )
+	{
+		DWORD dwUserID = (DWORD)pcUser->pcUserData->iID;
+		for ( int i = 0; i < _MAX_BOTSERVER; i++ )
+		{
+			SBotServer * p = &sBotData[i];
+			if ( p->bValid && p->eMode == BOTMODE_Companion && p->dwOwnerID == dwUserID )
+			{
+				EquipBotGear( p, eTier );
+				BroadcastBotUnitInfo( p );
+				iUpdated++;
+			}
+		}
+		if ( iUpdated == 0 )
+		{
+			// Fallback: update nearby permanent Priestesses so solo testing works effortlessly
+			for ( int i = 0; i < _MAX_BOTSERVER; i++ )
+			{
+				SBotServer * p = &sBotData[i];
+				if ( !p->bValid || !p->bPermanent || p->iMapID != pcUser->pcUserData->iMapID )
+					continue;
+				double dDX = (double)(pcUser->pcUserData->sPosition.iX - p->iX);
+				double dDZ = (double)(pcUser->pcUserData->sPosition.iZ - p->iZ);
+				if ( (dDX * dDX + dDZ * dDZ) <= (150000.0 * 150000.0) )
+				{
+					EquipBotGear( p, eTier );
+					BroadcastBotUnitInfo( p );
+					iUpdated++;
+				}
+			}
+		}
+		CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Global, "> Equipo de %d bot(s) ajustado a: %s", iUpdated, GetGearTierName( eTier ) );
+		return TRUE;
+	}
+
+	SBotServer * pBot = FindBotByName( pszMode );
+	if ( !pBot )
+	{
+		CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Error, "> Bot '%s' no encontrado.", pszMode );
+		return FALSE;
+	}
+	EquipBotGear( pBot, eTier );
+	BroadcastBotUnitInfo( pBot );
+	CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Global, "> Equipo de %s ajustado a: %s", pBot->sCharInfo.szName, GetGearTierName( eTier ) );
+	return TRUE;
+}
+
 void CBotServerHandler::Tick()
 {
 	if ( LOGIN_SERVER )
@@ -2874,6 +3325,8 @@ void CBotServerHandler::Tick()
 						psBotData->bAttacking = FALSE;
 						psBotData->dwSkillAnimUntil = 0;
 						psBotData->sActiveSkillCode = -1;
+						psBotData->dwAttackTargetSerial = 0;
+						UpdatePermanentPriestessProximity( psBotData, dwNow );
 						break;
 					case BOTMODE_Hunter:
 						UpdateHunterAI( psBotData, dwNow, dwDeltaMs );

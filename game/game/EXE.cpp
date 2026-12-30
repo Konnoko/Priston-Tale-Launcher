@@ -3458,6 +3458,17 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 			s_mapBotAnimTime[pcUnitData->iID] = TICKCOUNT;
 			s_mapBotAnimState[pcUnitData->iID] = eDesired;
 			pcUnitData->iAction = iOldAction;
+			// Resolve target BEFORE Animate/BeginSkill so projectiles & skills hit the real monster instead of NULL/self
+			if ( psPlayBuff->lTargetID )
+			{
+				if ( !pcUnitData->pcTarget || pcUnitData->pcTarget->iID != psPlayBuff->lTargetID )
+					pcUnitData->pcTarget = UNITDATABYID( psPlayBuff->lTargetID );
+			}
+			else if ( eDesired != ANIMATIONTYPE_Attack && eDesired != ANIMATIONTYPE_Skill )
+			{
+				pcUnitData->pcTarget = NULL;
+			}
+
 			if ( eDesired == ANIMATIONTYPE_Taunt )
 			{
 				if ( !ApplyWaitBearerAnim( pcUnitData ) )
@@ -3469,6 +3480,16 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 			}
 			else if ( pcUnitData->GetAnimation() != eDesired || bEquipChanged || bNewAttackSwing || bNewSkillCast )
 			{
+				if ( bNewAttackSwing )
+				{
+					pcUnitData->sActiveSkill.iValue = 0;
+					pcUnitData->iMotionEvent = 0;
+				}
+				else if ( bNewSkillCast )
+				{
+					pcUnitData->iMotionEvent = 0;
+				}
+
 				if ( !pcUnitData->Animate( eDesired ) )
 				{
 					if ( eDesired == ANIMATIONTYPE_Running )
@@ -3476,6 +3497,15 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 					else if ( eDesired == ANIMATIONTYPE_Skill )
 						pcUnitData->Animate( ANIMATIONTYPE_Attack );
 				}
+
+				// Force frame rewind on each new swing/cast so consecutive attacks always play cleanly
+				if ( (bNewAttackSwing || bNewSkillCast) && pcUnitData->psModelAnimation )
+				{
+					pcUnitData->iFrame = pcUnitData->psModelAnimation->iBeginFrame * 160;
+					pcUnitData->iStartFrame = pcUnitData->psModelAnimation->iBeginFrame * 160;
+					pcUnitData->iEndFrame = pcUnitData->psModelAnimation->iEndFrame * 160;
+				}
+
 				if ( bNewSkillCast && psPlayBuff->saEquippedItems[smPLAYBUFF_ITEM_SKIL] >= 0 )
 				{
 					short sSkillCode = psPlayBuff->saEquippedItems[smPLAYBUFF_ITEM_SKIL];

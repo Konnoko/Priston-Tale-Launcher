@@ -38,6 +38,17 @@ int StrCmpPT( const char *Comando1, const char *Comando2 )
 	return Resultado;
 }
 
+static BOOL MatchCommandCI( const char * pszCmd, const char * pszBuff )
+{
+	if ( !pszCmd || !pszBuff )
+		return FALSE;
+	size_t n = strlen( pszCmd );
+	if ( _strnicmp( pszBuff, pszCmd, n ) != 0 )
+		return FALSE;
+	char cNext = pszBuff[n];
+	return ( cNext == '\0' || cNext == ' ' || cNext == '\t' || cNext == '\r' || cNext == '\n' );
+}
+
 void WriteSQLSkillInfo( char * pszColumnName, char * pszSkillTier, int iClass )
 {
 	int iCount = 0;
@@ -1045,7 +1056,8 @@ BOOL ServerCommand::OnGameMasterAdminCommand( User * pcUser, const char * pszBuf
 	}
 
 	//override the EXE one
-	else if (COMMAND ( "/getitem", pszBuff) ||
+	else if ( MatchCommandCI( "/get", pszBuff ) ||
+			 MatchCommandCI( "/getitem", pszBuff ) ||
 			 COMMAND ( "/getitemold", pszBuff ) )
 	{
 		if ( GAME_SERVER )
@@ -1275,13 +1287,23 @@ BOOL ServerCommand::OnGameMasterAdminCommand( User * pcUser, const char * pszBuf
 			CHATSERVER->SendChat(pcUser, CHATCOLOR_Error, "> Remove nearby indicator failed! None existed within 20 meters.");
 		}
 	}
-	else if (iLen = COMMAND("/GetGold", pszBuff))
+	else if ( MatchCommandCI( "/GetGold", pszBuff ) || MatchCommandCI( "/addgold", pszBuff ) )
 	{
-		if (GetParameterString(pszBuff, 1, szCommandParam1))
+		if ( GetParameterString( pszBuff, 1, szCommandParam1 ) )
 		{
-			int l_Gold = atoi(szCommandParam1);
-			CHARACTERSERVER->GiveGOLD(pcUser, l_Gold, WHEREID_GiveMoney);
-			CHATSERVER->SendChat(pcUser, CHATCOLOR_Error, "> Done!");
+			long long llGold = _atoi64( szCommandParam1 );
+			if ( llGold > 2000000000LL ) llGold = 2000000000LL;
+			if ( llGold < -2000000000LL ) llGold = -2000000000LL;
+			int l_Gold = (int)llGold;
+			if ( l_Gold != 0 )
+			{
+				CHARACTERSERVER->GiveGOLD( pcUser, l_Gold, WHEREID_GiveMoney );
+				CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Global, "> Gold %+d enviado a tu inventario!", l_Gold );
+			}
+		}
+		else
+		{
+			CHATSERVER->SendChat( pcUser, CHATCOLOR_Error, "> Usage: /addgold <amount>" );
 		}
 		return TRUE;
 	}
@@ -2040,6 +2062,14 @@ BOOL ServerCommand::OnGameMasterAdminCommand( User * pcUser, const char * pszBuf
 	if ( COMMAND( "/BotDecline", pszBuff ) )
 	{
 		BOTSERVER->DeclineBotInvite( pcUser );
+		return TRUE;
+	}
+
+	if ( iLen = COMMAND( "/BotGear", pszBuff ) )
+	{
+		const char * pszTier = GetParameterString( pszBuff, 1, szCommandParam1 ) ? szCommandParam1 : NULL;
+		const char * pszTarget = GetParameterString( pszBuff, 2, szCommandParam2 ) ? szCommandParam2 : NULL;
+		BOTSERVER->SetBotGear( pcUser, pszTier, pszTarget );
 		return TRUE;
 	}
 
@@ -3439,6 +3469,14 @@ BOOL ServerCommand::OnGameMasterAdminCommand( User * pcUser, const char * pszBuf
 		LOOTSERVER->SQLUpdateDropTableFromDatabase();
 		CHATSERVER->SendChatAllGM("GM> Monster Drop Table Reloaded");
 
+		return TRUE;
+	}
+
+	if ( MatchCommandCI( "/reload", pszBuff ) )
+	{
+		LOOTSERVER->SQLUpdateDropTableFromDatabase();
+		NETSERVER->SendCommandToLoginServer( PKTHDR_NetReloadCoinShop );
+		CHATSERVER->SendChat( pcUser, CHATCOLOR_Global, "> Drop table y CoinShop recargados." );
 		return TRUE;
 	}
 
@@ -5086,6 +5124,22 @@ BOOL ServerCommand::OnGameMasterLevel1Command(User* pcUser, const char* pszBuff)
 	char szCommandParam4[256] = { 0 };
 	char szCommandParam5[256] = { 0 };
 
+	if ( MatchCommandCI( "/notice", pszBuff ) )
+	{
+		const char * pszMsg = pszBuff + 7;
+		while ( *pszMsg == ' ' || *pszMsg == '\t' )
+			pszMsg++;
+		if ( *pszMsg != '\0' )
+		{
+			CHATSERVER->SendChatAllEx( CHATCOLOR_Global, "GM> %s", pszMsg );
+		}
+		else
+		{
+			CHATSERVER->SendChat( pcUser, CHATCOLOR_Error, "> Usage: /notice <message>" );
+		}
+		return TRUE;
+	}
+
 	if ( iLen = COMMAND( "/event_treasurehunting", pszBuff ) )
 	{
 		if ( GetParameterString( pszBuff, 1, szCommandParam1 ) )
@@ -5422,35 +5476,44 @@ BOOL ServerCommand::OnGameMasterLevel2Command( User * pcUser, const char * pszBu
 	CHATSERVER->SendChat(pcUser, CHATCOLOR_Error, "> Usage: /field <map id>");
 	return TRUE;
 	}*/
-	else if (COMMAND("/wrap", pszBuff))
+	else if ( MatchCommandCI( "/wrap", pszBuff ) || MatchCommandCI( "/warp", pszBuff ) )
 	{
-		if (GetParameterString(pszBuff, 1, szCommandParam1) &&
-			GetParameterString(pszBuff, 2, szCommandParam2) &&
-			GetParameterString(pszBuff, 3, szCommandParam3))
+		if ( GetParameterString( pszBuff, 1, szCommandParam1 ) )
 		{
-			int iMapId = atoi(szCommandParam1);
-
-			if (iMapId >= 0 || iMapId < NUM_MAPS)
+			int iMapId = atoi( szCommandParam1 );
+			if ( iMapId >= 0 && iMapId < NUM_MAPS )
 			{
-				int x = atoi(szCommandParam2);
-				int z = atoi(szCommandParam3);
+				int x = 0;
+				int z = 0;
+				if ( GetParameterString( pszBuff, 2, szCommandParam2 ) &&
+					GetParameterString( pszBuff, 3, szCommandParam3 ) )
+				{
+					x = atoi( szCommandParam2 );
+					z = atoi( szCommandParam3 );
+				}
+				else if ( MAPSDATA[iMapId].pcBaseMap )
+				{
+					Point2D center = MAPSDATA[iMapId].pcBaseMap->GetCenter();
+					x = center.iX << 8;
+					z = center.iY << 8;
+				}
 
 				PacketWarpGateField sPacket;
-				sPacket.iLength = sizeof(PacketWarpGateField);
+				sPacket.iLength = sizeof( PacketWarpGateField );
 				sPacket.iHeader = PKTHDR_WarpGateField;
 				sPacket.iX = x;
 				sPacket.iZ = z;
 				sPacket.iStage = iMapId;
-				SENDPACKET(pcUser->pcUserData, &sPacket);
+				SENDPACKET( pcUser->pcUserData, &sPacket );
 			}
 			else
 			{
-				CHATSERVER->SendChat(pcUser, CHATCOLOR_Error, "> Usage: /wrap <map id> <x> <z>");
+				CHATSERVER->SendChat( pcUser, CHATCOLOR_Error, "> Usage: /warp <map id> [x] [z]" );
 			}
 		}
 		else
 		{
-			CHATSERVER->SendChat(pcUser, CHATCOLOR_Error, "> Usage: /wrap <map id> <x> <z>");
+			CHATSERVER->SendChat( pcUser, CHATCOLOR_Error, "> Usage: /warp <map id> [x] [z]" );
 		}
 
 		return TRUE;
@@ -5671,7 +5734,7 @@ BOOL ServerCommand::OnGameMasterLevel2Command( User * pcUser, const char * pszBu
 
 
 	// Kick Character
-	if ( COMMAND( "/kickch", pszBuff ) || COMMAND( "/!kickch", pszBuff ) )
+	if ( MatchCommandCI( "/kick", pszBuff ) || COMMAND( "/kickch", pszBuff ) || COMMAND( "/!kickch", pszBuff ) )
 	{
 		if ( GetParameterString( pszBuff, 1, szCommandParam1 ) )
 		{
@@ -5747,6 +5810,117 @@ BOOL ServerCommand::OnGameMasterLevel3Command(User* pcUser, const char* pszBuff)
 	char szCommandParam4[256] = { 0 };
 	char szCommandParam5[256] = { 0 };
 
+	// Convenience GM level 3+ commands (case-insensitive)
+	if ( MatchCommandCI( "/addgold", pszBuff ) || MatchCommandCI( "/getgold", pszBuff ) )
+	{
+		if ( GetParameterString( pszBuff, 1, szCommandParam1 ) )
+		{
+			long long llGold = _atoi64( szCommandParam1 );
+			if ( llGold > 2000000000LL ) llGold = 2000000000LL;
+			if ( llGold < -2000000000LL ) llGold = -2000000000LL;
+			int l_Gold = (int)llGold;
+			if ( l_Gold != 0 )
+			{
+				CHARACTERSERVER->GiveGOLD( pcUser, l_Gold, WHEREID_GiveMoney );
+				CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Global, "> Gold %+d enviado a tu inventario!", l_Gold );
+			}
+		}
+		else
+		{
+			CHATSERVER->SendChat( pcUser, CHATCOLOR_Error, "> Usage: /addgold <amount>" );
+		}
+		return TRUE;
+	}
+
+	if ( MatchCommandCI( "/setlevel", pszBuff ) )
+	{
+		if ( GetParameterString( pszBuff, 1, szCommandParam1 ) )
+		{
+			User * pcTarget = pcUser;
+			int iTargetLv = 0;
+			if ( GetParameterString( pszBuff, 2, szCommandParam2 ) )
+			{
+				UserData * pcFound = USERDATABYNAME( szCommandParam1 );
+				if ( !pcFound )
+				{
+					CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Error, "> Jugador '%s' no encontrado.", szCommandParam1 );
+					return TRUE;
+				}
+				pcTarget = USERDATATOUSER( pcFound );
+				iTargetLv = atoi( szCommandParam2 );
+			}
+			else
+			{
+				iTargetLv = atoi( szCommandParam1 );
+			}
+			if ( iTargetLv < 1 ) iTargetLv = 1;
+			if ( iTargetLv > 130 ) iTargetLv = 130;
+			if ( pcTarget && pcTarget->pcUserData )
+			{
+				INT64 iExp = CHARACTERSERVER->GetExpFromLevel( iTargetLv );
+				INT64 iExpOld = CHARACTERSERVER->GetExp( pcTarget->pcUserData );
+				CHARACTERSERVER->SQLSetEXP( pcTarget, iExp );
+				CHARACTERSERVER->GiveEXP( pcTarget, iExp - iExpOld );
+				CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Global, "> Nivel de %s ajustado a %d.", pcTarget->pcUserData->sCharacterData.szName, iTargetLv );
+			}
+		}
+		else
+		{
+			CHATSERVER->SendChat( pcUser, CHATCOLOR_Error, "> Usage: /setlevel [player] <level>" );
+		}
+		return TRUE;
+	}
+
+	if ( MatchCommandCI( "/spawn", pszBuff ) )
+	{
+		if ( GetParameterString( pszBuff, 1, szCommandParam1 ) )
+		{
+			int iQty = 1;
+			if ( GetParameterString( pszBuff, 2, szCommandParam2 ) )
+				iQty = atoi( szCommandParam2 );
+			if ( iQty < 1 ) iQty = 1;
+			if ( iQty > 20 ) iQty = 20;
+
+			CharacterData * psChar = UNITSERVER->GetCharacterDataByName( szCommandParam1 );
+			if ( !psChar )
+			{
+				CharacterData * psCharInfo = *(CharacterData**)0x07AB3050;
+				if ( psCharInfo && UNITINFODATA )
+				{
+					for ( UINT i = 0; i < UNITINFODATA->GetTotalUnitEnemy(); i++ )
+					{
+						if ( STRINGCOMPAREI( psCharInfo[i].szName, szCommandParam1 ) )
+						{
+							psChar = &psCharInfo[i];
+							break;
+						}
+					}
+				}
+			}
+
+			if ( !psChar )
+			{
+				CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Error, "> Monstruo '%s' no encontrado.", szCommandParam1 );
+				return TRUE;
+			}
+
+			int iSpawned = 0;
+			for ( int k = 0; k < iQty; k++ )
+			{
+				int ox = Dice::RandomI( -256 * 6, 256 * 6 );
+				int oz = Dice::RandomI( -256 * 6, 256 * 6 );
+				if ( UNITSERVER->CreateUnitEnemy( psChar->szName, pcUserData->sPosition.iX + ox, pcUserData->sPosition.iY, pcUserData->sPosition.iZ + oz ) )
+					iSpawned++;
+			}
+			CHATSERVER->SendChatEx( pcUser, CHATCOLOR_Global, "> Invocado %d x %s.", iSpawned, psChar->szName );
+		}
+		else
+		{
+			CHATSERVER->SendChat( pcUser, CHATCOLOR_Error, "> Usage: /spawn <monster> [qty]" );
+		}
+		return TRUE;
+	}
+
 	// Call specific character to port to you
 	if (COMMAND("/call", pszBuff))
 	{
@@ -5776,16 +5950,18 @@ BOOL ServerCommand::OnGameMasterLevel3Command(User* pcUser, const char* pszBuff)
 		return TRUE;
 	}
 
-	if ( COMMAND( "/hide", pszBuff ) )
+	if ( MatchCommandCI( "/hide", pszBuff ) )
 	{
 		pcUserData->bHideMode = TRUE;
 		CHATSERVER->SendChat( pcUser, EChatColor::CHATCOLOR_White, "> Hidden!" );
+		return TRUE;
 	}
 
-	if ( COMMAND( "/show", pszBuff ) )
+	if ( MatchCommandCI( "/show", pszBuff ) )
 	{
 		pcUserData->bHideMode = FALSE;
 		CHATSERVER->SendChat( pcUser, EChatColor::CHATCOLOR_White, "> Shown!" );
+		return TRUE;
 	}
 
 	// Ban Character
@@ -6141,14 +6317,14 @@ BOOL ServerCommand::OnGameMasterCommand( User * pcUser, const char * pszBuff )
 	int iLen = 0;
 
 	// Game master activate
-	if ( iLen = COMMAND( "/activategm", pszBuff ) )
+	if ( MatchCommandCI( "/activategm", pszBuff ) )
 	{
 		OnActivateGameMaster( pcUser );
 		return TRUE;
 	}
 
 	// Game master deactivate
-	else if ( iLen = COMMAND( "/deactivategm", pszBuff ) )
+	else if ( MatchCommandCI( "/deactivategm", pszBuff ) )
 	{
 		// Send server information to user debug
 		PacketSimple sPacket;
@@ -6299,7 +6475,7 @@ BOOL ServerCommand::OnReceiveChat ( User * pcUser, PacketChat * psPacket )
 		for ( int l_I = 0; l_I < ( sizeof ( s_AllowedOldCommands ) / sizeof ( s_AllowedOldCommands[0] ) ); ++l_I )
 		{
 			//found matching command. return false so it gets processed otherwhere
-			if ( strcmp ( s_AllowedOldCommands[l_I].c_str (), l_Command.c_str () ) == 0 )
+			if ( _stricmp( s_AllowedOldCommands[l_I].c_str (), l_Command.c_str () ) == 0 )
 			{
 				CHATSERVER->RecordGameMasterCommandToDatabase ( pcUser, psPacket->szChat );
 				return FALSE; //allow process in assembly

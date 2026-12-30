@@ -18,6 +18,13 @@ enum EBotMode
 	BOTMODE_AFK			= 5,
 };
 
+enum EBotGearTier
+{
+	BOTGEAR_Low			= 0,
+	BOTGEAR_Medium		= 1,
+	BOTGEAR_High		= 2,
+};
+
 struct SBotShopItem
 {
 	BOOL										bValid;
@@ -73,6 +80,11 @@ struct SBotServer
 	BOOL										bAutoSpawned;
 	BOOL										bPermanent;
 	BOOL										bWasNearPlayer;
+	BOOL										bWasNearDialog;
+	DWORD										dwNextDialogTime;
+	DWORD										dwNextLevelSyncTime;
+	DWORD										dwAttackTargetSerial;
+	int											iGearTier;
 	int											iHomeMapID;
 	char										szTitle[25];
 	short										sTitleRarity;
@@ -124,6 +136,7 @@ protected:
 	DWORD										dwNextPartyInviteGlobal = 0;
 	DWORD										dwNextPartyDataSync = 0;
 	int											iBotPartyMode = PARTYMODE_Normal;
+	int											iDefaultGearTier = BOTGEAR_Medium;
 	DWORD										dwNextNearRevealTime = 0;
 	int											iPendingTownMapID = -1;
 	int											iPendingTownIdx = 0;
@@ -166,7 +179,19 @@ private:
 
 	void										SetupPresetCharacter( SBotServer * psBotData, const char * pszCharName, ECharacterClass eClass, int iLevel );
 
+	void										ApplyBotStatsAndModel( SBotServer * psBotData );
+
+	void										ApplyBotLevelAndRank( SBotServer * psBotData, int iLevel, BOOL bReequipGear = TRUE, BOOL bBroadcast = TRUE );
+
+	void										EquipBotGear( SBotServer * psBotData, EBotGearTier eTier );
+
 	void										EquipStarterWeapon( SBotServer * psBotData, ECharacterClass eClass );
+
+	void										BroadcastBotUnitInfo( SBotServer * psBotData );
+
+	void										SanitizeBotTitle( SBotServer * psBotData );
+
+	void										UpdatePermanentPriestessProximity( SBotServer * psBotData, DWORD dwNow );
 
 	void										SetupDefaultShopItems( SBotServer * psBotData, int iShopPreset = 0 );
 
@@ -272,6 +297,10 @@ public:
 
 	BOOL										SetItemHand( int iHand, char * pszCharName, char * pszItemName );
 	BOOL										SetBotSay( char * pszCharName, char * pszText );
+
+	BOOL										SetBotGear( User * pcUser, const char * pszTier, const char * pszTarget = NULL );
+
+	EBotGearTier								GetDefaultGearTier() const { return (EBotGearTier)iDefaultGearTier; }
 
 	void										Tick();
 
