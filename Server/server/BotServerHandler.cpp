@@ -1779,6 +1779,8 @@ void CBotServerHandler::SendBotStatusToNearby( SBotServer * psBotData, DWORD dwN
 		sPacketGroup.sPlayBuffData.sPlayBuff.saAngle[3] = (short)ANIMATIONTYPE_Attack;
 	else if ( psBotData->bMoving )
 		sPacketGroup.sPlayBuffData.sPlayBuff.saAngle[3] = psBotData->bRunning ? (short)ANIMATIONTYPE_Running : (short)ANIMATIONTYPE_Walking;
+	else if ( psBotData->bPermanent && psBotData->eMode == BOTMODE_AFK && psBotData->dwOwnerID == 0 )
+		sPacketGroup.sPlayBuffData.sPlayBuff.saAngle[3] = (short)0x230; // En Espera del Portador (sentada en W, safe slot != Die)
 	else
 		sPacketGroup.sPlayBuffData.sPlayBuff.saAngle[3] = (short)ANIMATIONTYPE_Idle;
 
@@ -2577,8 +2579,8 @@ void CBotServerHandler::EnsurePermanentPriestessesForMap( int iMapID, int iPlaye
 
 		int iAX = anc.bAlreadyShifted ? anc.iX : (anc.iX << 8);
 		int iAZ = anc.bAlreadyShifted ? anc.iZ : (anc.iZ << 8);
-		int iOffX = iAX + 12000;
-		int iOffZ = iAZ + 8000;
+		int iOffX = iAX + 24000;
+		int iOffZ = iAZ + 22000;
 
 		if ( HasPermanentPriestessNear( iMapID, iOffX, iOffZ, 75000.0 ) )
 			continue;
