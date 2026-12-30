@@ -3157,6 +3157,116 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 	static std::unordered_map<DWORD, DWORD> s_mapBotAnimTime;
 	static std::unordered_map<DWORD, EAnimationType> s_mapBotAnimState;
 	static std::unordered_map<DWORD, short> s_mapBotAttackSeq;
+	static std::unordered_map<DWORD, bool> s_mapBotWaitLogged;
+	static std::unordered_map<DWORD, int> s_mapBotWaitIdx;
+
+	auto FindWaitBearerAnimIndex = []( UnitData * pcUnit ) -> int
+	{
+		if ( !pcUnit || !pcUnit->psBody )
+			return -1;
+		const ModelData * psModel = pcUnit->psBody;
+		int iCount = psModel->iNumModelAnimation;
+		if ( iCount <= 0 )
+			return -1;
+		if ( iCount > 512 )
+			iCount = 512;
+		// Reverse scan so a newly injected 0x230 entry at the end of M5Bip.inx wins over any stock entry
+		for ( int i = iCount - 1; i >= 0; --i )
+		{
+			const ModelAnimation & s = psModel->saModelAnimation[i];
+			if ( s.iType == ANIMATIONTYPE_Taunt && s.iEndFrame > s.iBeginFrame )
+				return i;
+		}
+		return -1;
+	};
+
+	auto LogWaitBearerOnce = []( UnitData * pcUnit, int iWaitIdx, BOOL bAnimateOk, const char * pszReason )
+	{
+		HANDLE hFile = CreateFileA( "WaitBearer_Debug.log", FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
+		if ( hFile == INVALID_HANDLE_VALUE )
+			return;
+		char szBuf[512] = { 0 };
+		const ModelData * psModel = pcUnit ? pcUnit->psBody : NULL;
+		if ( psModel && iWaitIdx >= 0 && iWaitIdx < 512 )
+		{
+			const ModelAnimation & s = psModel->saModelAnimation[iWaitIdx];
+			wsprintfA( szBuf,
+				"[%s] name=%s idx=%d count=%d type=0x%X f=%d..%d flag=0x%X items=%d map=%u loop=%d sub=%d animOk=%d act=%d frame=%d range=%d..%d animFile=%s\r\n",
+				pszReason,
+				pcUnit->sCharacterData.szName,
+				iWaitIdx,
+				psModel->iNumModelAnimation,
+				(unsigned int)s.iType,
+				s.iBeginFrame,
+				s.iEndFrame,
+				(unsigned int)s.eClassFlag,
+				s.iItemIndexCount,
+				(unsigned int)s.eMapTypeFlag,
+				(int)s.bLoop,
+				s.iSubFileFrameNumber,
+				(int)bAnimateOk,
+				pcUnit->iAction,
+				pcUnit->iFrame,
+				pcUnit->iStartFrame,
+				pcUnit->iEndFrame,
+				psModel->szModelDataAnimationFile );
+		}
+		else
+		{
+			wsprintfA( szBuf,
+				"[%s] name=%s idx=%d count=%d animOk=%d act=%d frame=%d animFile=%s\r\n",
+				pszReason,
+				pcUnit ? pcUnit->sCharacterData.szName : "null",
+				iWaitIdx,
+				psModel ? psModel->iNumModelAnimation : -1,
+				(int)bAnimateOk,
+				pcUnit ? pcUnit->iAction : -1,
+				pcUnit ? pcUnit->iFrame : -1,
+				psModel ? psModel->szModelDataAnimationFile : "null" );
+		}
+		DWORD dwWritten = 0;
+		WriteFile( hFile, szBuf, (DWORD)lstrlenA( szBuf ), &dwWritten, NULL );
+		CloseHandle( hFile );
+	};
+
+	auto ApplyWaitBearerAnim = [&]( UnitData * pcUnit ) -> bool
+	{
+		if ( !pcUnit || !pcUnit->psBody )
+			return false;
+		int iWaitIdx = FindWaitBearerAnimIndex( pcUnit );
+		s_mapBotWaitIdx[pcUnit->iID] = iWaitIdx;
+		if ( iWaitIdx < 0 )
+		{
+			if ( !s_mapBotWaitLogged[pcUnit->iID] )
+			{
+				s_mapBotWaitLogged[pcUnit->iID] = true;
+				LogWaitBearerOnce( pcUnit, -1, FALSE, "MISSING_0x230" );
+			}
+			return false;
+		}
+		const ModelAnimation & sTarget = pcUnit->psBody->saModelAnimation[iWaitIdx];
+		BOOL bApplied = FALSE;
+		if ( pcUnit->iAction != iWaitIdx || pcUnit->psModelAnimation != &pcUnit->psBody->saModelAnimation[iWaitIdx] )
+		{
+			bApplied = pcUnit->ChangeAnimationID( iWaitIdx, pcUnit->iAnimDisplayMode );
+			pcUnit->iAction = iWaitIdx;
+			pcUnit->psModelAnimation = &pcUnit->psBody->saModelAnimation[iWaitIdx];
+			pcUnit->iStartFrame = sTarget.iBeginFrame * 160;
+			pcUnit->iEndFrame = sTarget.iEndFrame * 160;
+			if ( pcUnit->iFrame < pcUnit->iStartFrame || pcUnit->iFrame >= pcUnit->iEndFrame )
+				pcUnit->iFrame = pcUnit->iStartFrame;
+		}
+		else
+		{
+			bApplied = TRUE;
+		}
+		if ( !s_mapBotWaitLogged[pcUnit->iID] )
+		{
+			s_mapBotWaitLogged[pcUnit->iID] = true;
+			LogWaitBearerOnce( pcUnit, iWaitIdx, bApplied, bApplied ? "WAIT_ACTIVE" : "WAIT_FALLBACK" );
+		}
+		return true;
+	};
 
 	//bIsMonster is a NPC monster or other player
 	BOOL bIsAMonster = pcUnitData->PkMode_CharState == CHARACTERTYPE_Monster || pcUnitData->sCharacterData.iType == CHARACTERTYPE_Monster;
@@ -3189,14 +3299,25 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 		if ( bIsAPlayer && pcUnitData->iID )
 		{
 			auto itTime = s_mapBotAnimTime.find( pcUnitData->iID );
-			if ( itTime != s_mapBotAnimTime.end() && (TICKCOUNT - itTime->second) < 550 )
+			if ( itTime != s_mapBotAnimTime.end() && (TICKCOUNT - itTime->second) < 1500 )
 			{
 				auto itState = s_mapBotAnimState.find( pcUnitData->iID );
 				if ( itState != s_mapBotAnimState.end() && itState->second != ANIMATIONTYPE_Idle )
 				{
 					bKeepBotAnim = true;
-					if ( pcUnitData->GetAnimation() != itState->second )
+					if ( itState->second == ANIMATIONTYPE_Taunt )
+					{
+						if ( !ApplyWaitBearerAnim( pcUnitData ) )
+						{
+							bKeepBotAnim = false;
+							s_mapBotAnimState[pcUnitData->iID] = ANIMATIONTYPE_Idle;
+							pcUnitData->Animate( ANIMATIONTYPE_Idle );
+						}
+					}
+					else if ( pcUnitData->GetAnimation() != itState->second )
+					{
 						pcUnitData->Animate( itState->second );
+					}
 				}
 			}
 		}
@@ -3243,9 +3364,12 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 		if ( pcUnitData->psModelAnimation &&
 			(iCompareFrame >= pcUnitData->psModelAnimation->iEndFrame) )
 		{
-			if (pcUnitData->psModelAnimation->bLoop)
+			bool bForceWaitLoop = (bKeepBotAnim && s_mapBotAnimState[pcUnitData->iID] == ANIMATIONTYPE_Taunt && pcUnitData->psModelAnimation->iEndFrame > pcUnitData->psModelAnimation->iBeginFrame);
+			if ( pcUnitData->psModelAnimation->bLoop || bForceWaitLoop )
 			{
-				pcUnitData->ChangeAnimationID(pcUnitData->iAction, pcUnitData->iAnimDisplayMode);
+				pcUnitData->iFrame = pcUnitData->psModelAnimation->iBeginFrame * 160;
+				if ( !bForceWaitLoop )
+					pcUnitData->ChangeAnimationID(pcUnitData->iAction, pcUnitData->iAnimDisplayMode);
 			}
 			else
 			{
@@ -3283,7 +3407,8 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 			 psPlayBuff->saAngle[3] == ANIMATIONTYPE_Walking ||
 			 psPlayBuff->saAngle[3] == ANIMATIONTYPE_Running ||
 			 psPlayBuff->saAngle[3] == ANIMATIONTYPE_Attack ||
-			 psPlayBuff->saAngle[3] == ANIMATIONTYPE_Skill) )
+			 psPlayBuff->saAngle[3] == ANIMATIONTYPE_Skill ||
+			 psPlayBuff->saAngle[3] == ANIMATIONTYPE_Taunt) )
 		{
 			bIsBotFrame = true;
 
@@ -3333,7 +3458,16 @@ BOOL ClientUnitDataUpdate( UnitData * pcUnitData )
 			s_mapBotAnimTime[pcUnitData->iID] = TICKCOUNT;
 			s_mapBotAnimState[pcUnitData->iID] = eDesired;
 			pcUnitData->iAction = iOldAction;
-			if ( pcUnitData->GetAnimation() != eDesired || bEquipChanged || bNewAttackSwing || bNewSkillCast )
+			if ( eDesired == ANIMATIONTYPE_Taunt )
+			{
+				if ( !ApplyWaitBearerAnim( pcUnitData ) )
+				{
+					s_mapBotAnimState[pcUnitData->iID] = ANIMATIONTYPE_Idle;
+					if ( pcUnitData->GetAnimation() != ANIMATIONTYPE_Idle )
+						pcUnitData->Animate( ANIMATIONTYPE_Idle );
+				}
+			}
+			else if ( pcUnitData->GetAnimation() != eDesired || bEquipChanged || bNewAttackSwing || bNewSkillCast )
 			{
 				if ( !pcUnitData->Animate( eDesired ) )
 				{

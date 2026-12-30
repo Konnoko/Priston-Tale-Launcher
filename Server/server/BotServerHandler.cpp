@@ -1772,15 +1772,16 @@ void CBotServerHandler::SendBotStatusToNearby( SBotServer * psBotData, DWORD dwN
 	sPacketGroup.sPlayBuffData.sPlayBuff.saAngle[1] = psBotData->sAngleY;
 	sPacketGroup.sPlayBuffData.sPlayBuff.saAngle[2] = psBotData->sAttackSeq;
 
-	BOOL bCastingSkill = (psBotData->dwSkillAnimUntil > TICKCOUNT && psBotData->sActiveSkillCode >= 0);
-	if ( bCastingSkill )
+	BOOL bWaitBearer = (psBotData->bPermanent && psBotData->eMode == BOTMODE_AFK && psBotData->dwOwnerID == 0);
+	BOOL bCastingSkill = (!bWaitBearer && psBotData->dwSkillAnimUntil > TICKCOUNT && psBotData->sActiveSkillCode >= 0);
+	if ( bWaitBearer )
+		sPacketGroup.sPlayBuffData.sPlayBuff.saAngle[3] = (short)ANIMATIONTYPE_Taunt; // 0x230 En Espera del Portador
+	else if ( bCastingSkill )
 		sPacketGroup.sPlayBuffData.sPlayBuff.saAngle[3] = (short)ANIMATIONTYPE_Skill;
 	else if ( psBotData->bAttacking )
 		sPacketGroup.sPlayBuffData.sPlayBuff.saAngle[3] = (short)ANIMATIONTYPE_Attack;
 	else if ( psBotData->bMoving )
 		sPacketGroup.sPlayBuffData.sPlayBuff.saAngle[3] = psBotData->bRunning ? (short)ANIMATIONTYPE_Running : (short)ANIMATIONTYPE_Walking;
-	else if ( psBotData->bPermanent && psBotData->eMode == BOTMODE_AFK && psBotData->dwOwnerID == 0 )
-		sPacketGroup.sPlayBuffData.sPlayBuff.saAngle[3] = (short)0x230; // En Espera del Portador (sentada en W, safe slot != Die)
 	else
 		sPacketGroup.sPlayBuffData.sPlayBuff.saAngle[3] = (short)ANIMATIONTYPE_Idle;
 
@@ -1790,7 +1791,7 @@ void CBotServerHandler::SendBotStatusToNearby( SBotServer * psBotData, DWORD dwN
 	sPacketGroup.sPlayBuffData.sPlayBuff.sStickItems[1] = (short)psBotData->iPositionItemHandL;
 	sPacketGroup.sPlayBuffData.sPlayBuff.sStickItems[2] = (short)psBotData->iPositionItemHandR;
 	sPacketGroup.sPlayBuffData.sPlayBuff.sStickItems[3] = bCastingSkill ? psBotData->sActiveSkillCode : (short)-1;
-	sPacketGroup.sPlayBuffData.sPlayBuff.dwTargetSerial = psBotData->bAttacking ? psBotData->dwTargetMonsterID : 0;
+	sPacketGroup.sPlayBuffData.sPlayBuff.dwTargetSerial = (!bWaitBearer && psBotData->bAttacking) ? psBotData->dwTargetMonsterID : 0;
 
 	BOOL bSendEffect = (psBotData->sTitleRarity != 0 && psBotData->szTitle[0] != '\0' && dwNow >= psBotData->dwNextEffectSyncTime);
 	if ( bSendEffect )
@@ -2871,6 +2872,8 @@ void CBotServerHandler::Tick()
 						psBotData->bMoving = FALSE;
 						psBotData->bRunning = FALSE;
 						psBotData->bAttacking = FALSE;
+						psBotData->dwSkillAnimUntil = 0;
+						psBotData->sActiveSkillCode = -1;
 						break;
 					case BOTMODE_Hunter:
 						UpdateHunterAI( psBotData, dwNow, dwDeltaMs );
@@ -2908,7 +2911,7 @@ void CBotServerHandler::Tick()
 
 			BOOL bIsCompanion = (psBotData->eMode == BOTMODE_Companion);
 			if ( psBotData->eMode == BOTMODE_Shop || psBotData->eMode == BOTMODE_AFK )
-				psBotData->dwTime = dwNow + (bNearPlayer ? (psBotData->bPermanent ? 500 : 350) : 1400);
+				psBotData->dwTime = dwNow + (bNearPlayer ? (psBotData->bPermanent ? 250 : 350) : 1400);
 			else if ( psBotData->eMode == BOTMODE_IdleRoam && !bNearPlayer )
 				psBotData->dwTime = dwNow + 450;
 			else
