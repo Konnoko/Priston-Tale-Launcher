@@ -839,6 +839,11 @@ BOOL RecvPacket::AnalyzePacket( SocketData * pcSocketData, Packet * psPacket )
 			(*(DWORD*)0x039016E8) = (DWORD)&szaLoginException;
 			STRINGCOPYLEN( (char*)0x04B0DFA0, 256, ((PacketAccountLoginCode*)psPacket)->szMessage );
 			WRITEDWORD( 0x04B0E0A0, (RESOLUTION_WIDTH >> 1) - (FONTHANDLER->GetWidthText( 1, (char*)0x04B0DFA0, STRLEN( (char*)0x04B0DFA0 ) ) >> 1) - 22 );
+			if ( ((PacketAccountLoginCode*)psPacket)->iCode != ACCOUNTLOGIN_Success )
+			{
+				CLoginScreen::MarkSoloAutoLoginDone();
+				SecureZeroMemory( (void*)0x039032E8, 32 );
+			}
 
 			break;
 

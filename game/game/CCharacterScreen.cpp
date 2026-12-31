@@ -1582,6 +1582,7 @@ CCharacterScreen::~CCharacterScreen()
 
 BOOL CCharacterScreen::Init()
 {
+	CLoginScreen::MarkSoloAutoLoginDone();
 	ResetPreviewTracking();
 
 	CALLT( 0x005882F0, GetThis() );

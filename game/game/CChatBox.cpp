@@ -270,6 +270,16 @@ void CChatBox::SendMessageChat( std::string strMessage )
 {
 	if( strMessage.size() > 0 )
 	{
+		std::string strCmd = trim( strMessage );
+		if ( STRINGCOMPAREI( strCmd.c_str(), "/mail" ) ||
+			 STRINGCOMPAREI( strCmd.c_str(), "/mailbox" ) ||
+			 STRINGCOMPAREI( strCmd.c_str(), "/box" ) ||
+			 STRINGCOMPAREI( strCmd.c_str(), "/buzon" ) )
+		{
+			OnDiscordButtonClick( UIEventArgs{} );
+			return;
+		}
+
 		BOOL bSendToLoginServer = FALSE;
 
 		std::string strEmote = strMessage;
@@ -457,17 +467,19 @@ void CChatBox::OnEnterKeyPressed( UIEventArgs eArgs )
 
 void CChatBox::OnDiscordButton( UIEventArgs eArgs )
 {
-	if( MESSAGEBOX->GetType() )
-		ShellExecute( 0, 0, "https://discord.gg/tvAT567", 0, 0, SW_SHOW );
+	OnDiscordButtonClick( eArgs );
 }
 
 void CChatBox::OnDiscordButtonClick( UIEventArgs eArgs )
 {
-	MESSAGEBOX->SetBoxType( CMessageBox::BOXTYPEID_OkCancel );
-	MESSAGEBOX->SetTitle( "Discord" );
-	MESSAGEBOX->SetDescription( "Do you want to visit the Pristontale EU Discord server?" );
-	MESSAGEBOX->SetEvent( std::bind( &CChatBox::OnDiscordButton, this, std::placeholders::_1 ) );
-	MESSAGEBOX->Show();
+	// Repurposed Discord button: open remote ItemDistributor mailbox from anywhere
+	PacketTransCommand sPacket;
+	ZeroMemory( &sPacket, sizeof( sPacket ) );
+	sPacket.iLength = sizeof( sPacket );
+	sPacket.iHeader = PKTHDR_NPCItemBox;
+	sPacket.WParam  = 0;
+	SENDPACKETL( &sPacket );
+	AddMessage( "> Mailbox: checking ItemDistributor...", EChatColor::CHATCOLOR_Global );
 }
 
 BOOL CChatBox::IsInputFieldActive()
@@ -942,7 +954,7 @@ void CChatBox::BuildWindow()
 
 	int iMaxLen = MAX_CHATLENGTH - strlen(UNITDATA->sCharacterData.szName) - 3;
 
-	UI::InputField_ptr pInputMessage = std::make_shared<UI::InputField>( Rectangle2D( 25, 195, 245, 23 ) );
+	UI::InputField_ptr pInputMessage = std::make_shared<UI::InputField>( Rectangle2D( 25, 195, 240, 23 ) );
 	pInputMessage->SetID( INPUTFIELDID_Message );
 	pInputMessage->SetGroup( p );
 	pInputMessage->SetFont( "Noto Sans", 16, 0, FALSE, FALSE, -1 );
@@ -960,6 +972,21 @@ void CChatBox::BuildWindow()
 	pButtonSendMessage->SetEvent( UI::Event::Build( std::bind( &CChatBox::OnEnterKeyPressed, this, std::placeholders::_1 ) ) );
 	pButtonSendMessage->SetSelect( TRUE );
 	pWindow1->AddElement( pButtonSendMessage );
+
+	// Remote Mailbox button (repurposed from Discord button): opens ItemDistributor anywhere
+	UI::Window_ptr pMailboxBg = std::make_shared<UI::Window>( Rectangle2D( 267, 195, 28, 23 ) );
+	pMailboxBg->SetColorBackground( UI::Color( 210, 48, 38, 18 ) );
+	pMailboxBg->Show();
+	pWindow1->AddElement( pMailboxBg );
+
+	UI::Text_ptr pTextMailbox = std::make_shared<UI::Text>( "Box", Rectangle2D( 0, 0, 28, 23 ), TRUE, D3DCOLOR_ARGB( 255, 235, 195, 95 ) );
+	pTextMailbox->SetID( BUTTONID_Discord );
+	pTextMailbox->SetFont( "Noto Sans", 14, 0, FALSE, TRUE, D3DCOLOR_ARGB( 255, 235, 195, 95 ) );
+	pTextMailbox->SetHorizontalAlign( EAlign::ALIGN_Center );
+	pTextMailbox->SetVerticalAlign( EAlign::ALIGN_Middle );
+	pTextMailbox->SetColorHover( D3DCOLOR_ARGB( 255, 255, 255, 255 ) );
+	pTextMailbox->SetEvent( UI::Event::Build( std::bind( &CChatBox::OnDiscordButtonClick, this, std::placeholders::_1 ) ) );
+	pMailboxBg->AddElement( pTextMailbox );
 }
 
 BOOL CChatBox::IsEmoteMessage( std::string strMessage, std::string & strReplace, int & iEmoteIndex, EChatColor eChatColor )

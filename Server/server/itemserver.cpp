@@ -7076,6 +7076,11 @@ BOOL ItemServer::OpenItemBox( UserData * pcUserData, BOOL bRetrieveItem )
 			}
 		}
 
+		if ( bRetrieveItem == FALSE && p.iItemID == 0 )
+		{
+			CHATSERVER->SendChat( pcUser, CHATCOLOR_Global, "Mailbox> Your mailbox is empty." );
+		}
+
 		SENDPACKET( USERDATATOUSER(pcUserData), &p );
 
 		return TRUE;

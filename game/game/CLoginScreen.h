@@ -55,6 +55,13 @@ public:
 
 	BOOL				IsLoginVideo() { return isLoginVideo; }
 
+	static void			InitSoloAutoLogin();
+	static bool			IsSoloAutoLoginActive();
+	static void			MarkSoloAutoLoginDone();
+	static void			RenderSoloLoadingOverlay();
+	static const std::string & GetSoloAutoLoginAccount();
+	static const std::string & GetSoloAutoLoginPasswordHash();
+
 private:
 	static const std::string loginVideoAnimationPath;
 	static const std::string backgroundSelectorImagePath;
@@ -78,6 +85,7 @@ private:
 	void setVideoModeBackground();
 	void setImageModeBackground();
 	void setCurrentWorld(int worldID);
+	void updateSoloAutoLogin();
 
 	BOOL				NewScreen() { return (CALLT( 0x0059D860, GetThis() ) == 2); }
 

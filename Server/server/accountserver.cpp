@@ -1347,7 +1347,7 @@ DWORD WINAPI AccountServer::ProcessAccountLoginQueue()
 			iProcessAccountLogins = 0;
 		}
 
-		Sleep( 1024 );
+		Sleep( 25 );
 	}
 
 	return TRUE;

@@ -931,6 +931,12 @@ void GameCore::Render3D()
 
 void GameCore::Render2D()
 {
+	if ( GAMESCREEN && GAMESCREEN->GetActiveScreenType() == SCREEN_Login && CLoginScreen::IsSoloAutoLoginActive() )
+	{
+		CLoginScreen::RenderSoloLoadingOverlay();
+		return;
+	}
+
 	ITEMTIMERHANDLER->Render();
 	pcChristmasHandler->Render();
 	pcShamanHandler->RenderParticle();
@@ -1232,20 +1238,35 @@ void GameCore::SendLoginData()
 	sPacket.iLength		= sizeof( PacketLoginUser );
 	sPacket.iHeader		= PKTHDR_LoginUser;
 	sPacket.dwUnk[0]	= sPacket.dwUnk[1] = sPacket.dwUnk[2] = 0;
-	STRINGCOPY( sPacket.szUserID, (char*)0x039033E8 );
+	std::string l_CurrentUser = (char*)0x039033E8;
+	std::string l_CurrentPass = (char*)0x039032E8;
+	bool bUseSoloHash = CLoginScreen::IsSoloAutoLoginActive() ||
+		(!CLoginScreen::GetSoloAutoLoginPasswordHash().empty() &&
+		 STRINGCOMPAREI( l_CurrentUser.c_str(), CLoginScreen::GetSoloAutoLoginAccount().c_str() ) &&
+		 l_CurrentPass == "********");
 
-	std::string l_UserName = sPacket.szUserID;
-	std::string l_Password = (char*)0x039032E8;
+	if ( bUseSoloHash )
+	{
+		STRINGCOPY( sPacket.szUserID, CLoginScreen::GetSoloAutoLoginAccount().c_str() );
+		STRINGCOPY( sPacket.szPassword, CLoginScreen::GetSoloAutoLoginPasswordHash().c_str() );
+	}
+	else
+	{
+		STRINGCOPY( sPacket.szUserID, (char*)0x039033E8 );
 
-	std::transform(l_UserName.begin(), l_UserName.end(), l_UserName.begin(), ::toupper);
+		std::string l_UserName = sPacket.szUserID;
+		std::string l_Password = (char*)0x039032E8;
 
-	std::string l_HashStr = l_UserName + ":" + l_Password;
-	std::string l_HashHexResult;
+		std::transform(l_UserName.begin(), l_UserName.end(), l_UserName.begin(), ::toupper);
 
-	picosha2::hash256_hex_string(l_HashStr, l_HashHexResult);
-	std::transform(l_HashHexResult.begin(), l_HashHexResult.end(), l_HashHexResult.begin(), ::toupper);
+		std::string l_HashStr = l_UserName + ":" + l_Password;
+		std::string l_HashHexResult;
 
-	STRINGCOPY(sPacket.szPassword, l_HashHexResult.c_str());
+		picosha2::hash256_hex_string(l_HashStr, l_HashHexResult);
+		std::transform(l_HashHexResult.begin(), l_HashHexResult.end(), l_HashHexResult.begin(), ::toupper);
+
+		STRINGCOPY(sPacket.szPassword, l_HashHexResult.c_str());
+	}
 
 	sPacket.uWidthScreen	= GetSystemMetrics( SM_CXSCREEN );
 	sPacket.uHeightScreen	= GetSystemMetrics( SM_CYSCREEN );

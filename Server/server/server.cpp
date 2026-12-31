@@ -1582,5 +1582,87 @@ void Server::ProcessLauncherCommands()
 				}
 			}
 		}
+		else if ( _stricmp( cmd.c_str(), "DUMP_INV" ) == 0 && parts.size() >= 2 )
+		{
+			std::string target = parts[1];
+			auto sanitizeField = []( const char * s ) -> std::string {
+				std::string out;
+				if ( !s ) return out;
+				for ( const char * p = s; *p; p++ )
+				{
+					if ( *p == '|' || *p == '\r' || *p == '\n' ) out.push_back( ' ' );
+					else out.push_back( *p );
+				}
+				return out;
+			};
+
+			UserData * pFound = NULL;
+			for ( UINT i = 0; i < USERSERVER->uUsersInGame; i++ )
+			{
+				User * pcUser = USERSERVER->pcaUserInGame[i];
+				if ( !pcUser || !pcUser->pcUserData )
+					continue;
+				UserData * ud = pcUser->pcUserData;
+				if ( ud->sCharacterData.szName[0] == 0 )
+					continue;
+				if ( target == "*" || STRINGCOMPAREI( ud->sCharacterData.szName, target.c_str() ) )
+				{
+					pFound = ud;
+					break;
+				}
+			}
+
+			FILE * fpInv = NULL;
+			if ( fopen_s( &fpInv, "live_inventory.txt", "wb" ) == 0 && fpInv )
+			{
+				if ( pFound )
+				{
+					std::string cName = sanitizeField( pFound->sCharacterData.szName );
+					fprintf( fpInv, "# char|%s|%d|%d|%d\n",
+						cName.c_str(),
+						pFound->sCharacterData.iLevel,
+						pFound->iMapID,
+						pFound->sCharacterData.iGold );
+					int count = 0;
+					for ( int s = 0; s < 316; s++ )
+					{
+						DropItemData & d = pFound->sIntentoryItems[s];
+						if ( d.iItemID == 0 )
+							continue;
+						ItemData * psTbl = ITEMSERVER->FindItemPointerTable( (UINT)d.iItemID );
+						if ( psTbl )
+						{
+							std::string code = sanitizeField( psTbl->szInventoryName );
+							std::string name = sanitizeField( psTbl->szBaseName );
+							std::string folder = sanitizeField( psTbl->szCategory );
+							if ( !code.empty() || !name.empty() )
+							{
+								fprintf( fpInv, "ITEM|%s|%s|%s|%d\n",
+									code.c_str(),
+									name.c_str(),
+									folder.c_str(),
+									d.iItemID );
+								count++;
+							}
+						}
+						else
+						{
+							DefinitionItem * psDef = ITEMSERVER->FindItemDefByCode( (DWORD)d.iItemID );
+							std::string name = psDef ? sanitizeField( psDef->sItem.szItemName ) : "";
+							fprintf( fpInv, "ITEM||%s||%d\n", name.c_str(), d.iItemID );
+							count++;
+						}
+					}
+					INFO( "Launcher> DUMP_INV '%s' -> %d items (gold=%d)", cName.c_str(), count, pFound->sCharacterData.iGold );
+				}
+				else
+				{
+					fprintf( fpInv, "# offline|%s\n", sanitizeField( target.c_str() ).c_str() );
+					INFO( "Launcher> DUMP_INV '%s' no conectado", target.c_str() );
+				}
+				fclose( fpInv );
+			}
+		}
 	}
 }
+

@@ -51,6 +51,27 @@ void WINAPI GetEditTextW( HWND hwnd, LPSTR lpText, INT Count )
 		return;
 	}
 
+	if ( CLoginScreen::IsSoloAutoLoginActive() )
+	{
+		if ( (DWORD)lpText == (DWORD)ELoginScreenInputBox::USERNAME )
+		{
+			STRINGCOPYLEN( lpText, Count, CLoginScreen::GetSoloAutoLoginAccount().c_str() );
+			if ( !bFirstGetTextUsername )
+			{
+				SetWindowTextA( hwnd, lpText );
+				int iCount = lstrlenA( lpText );
+				SendMessageA( hwnd, EM_SETSEL, iCount, iCount );
+				bFirstGetTextUsername = TRUE;
+			}
+			return;
+		}
+		if ( (DWORD)lpText == (DWORD)ELoginScreenInputBox::PASSWORD )
+		{
+			STRINGCOPYLEN( lpText, Count, "********" );
+			return;
+		}
+	}
+
 	GetWindowTextA(hwnd, lpText, Count);
 
 	if (bFirstGetTextUsername)
@@ -177,6 +198,11 @@ void __cdecl SetCharacterFormula( ItemData * pItem, InventoryItemData * pInvento
 
 void __cdecl OnDrawUI()
 {
+	if ( GAMESCREEN && GAMESCREEN->GetActiveScreenType() == SCREEN_Login && CLoginScreen::IsSoloAutoLoginActive() )
+	{
+		CLoginScreen::RenderSoloLoadingOverlay();
+		return;
+	}
 	UIHANDLER->Render();
 }
 
@@ -245,16 +271,22 @@ int __cdecl LoadMaps()
 
 void __cdecl OnLoginDraw()
 {
+	if ( CLoginScreen::IsSoloAutoLoginActive() )
+		return;
 	LOGINHANDLER->OnRender();
 }
 
 void __cdecl RenderSubServerBox()
 {
+	if ( CLoginScreen::IsSoloAutoLoginActive() )
+		return;
 	LOGINHANDLER->RenderServerSelectBox();
 }
 
 void __cdecl RenderBGLogin()
 {
+	if ( CLoginScreen::IsSoloAutoLoginActive() )
+		return;
 	LOGINHANDLER->RenderBGLogin();
 }
 
